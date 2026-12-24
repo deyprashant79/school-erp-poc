@@ -1,0 +1,1926 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CloudBase School ERP — Interactive POC</title>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    body.erp-theme {
+      --background: #F4F6F8;
+      --content: #F4F6F8;
+      --card: #FFFFFF;
+      --card-border: #E2E8F0;
+      --border: #E2E8F0;
+      --sidebar: #0F172A;
+      --foreground: #0F172A;
+      --muted-foreground: #64748B;
+      --placeholder: #94A3B8;
+      --code-foreground: #E2E8F0;
+      --primary: #0F766E;
+      --primary-foreground: #FFFFFF;
+      --secondary: #F1F5F9;
+      --secondary-foreground: #334155;
+      --accent: #0F766E;
+      --link: #1D4ED8;
+      --success: #047857;
+      --warning: #B45309;
+      --error: #B91C1C;
+      --chart-1: #0F766E;
+      --chart-2: #1D4ED8;
+      --chart-3: #D97706;
+      --chart-4: #DC2626;
+      --chart-5: #047857;
+      --chart-6: #6366F1;
+      background-color: #F4F6F8;
+      color: #0F172A;
+      font-family: Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    .erp-hero {
+      background: linear-gradient(155deg, #0F172A 0%, #132A3E 55%, #0F3D3E 100%);
+      color: #F8FAFC;
+      position: relative;
+      overflow: hidden;
+    }
+    .erp-hero::after {
+      content: '';
+      position: absolute;
+      inset: auto -110px -110px auto;
+      width: 380px;
+      height: 380px;
+      border-radius: 50%;
+      background: radial-gradient(circle, rgba(20, 184, 166, 0.28), transparent 70%);
+      pointer-events: none;
+    }
+    .erp-hero-card {
+      background: rgba(255, 255, 255, 0.07);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      backdrop-filter: blur(4px);
+    }
+    .erp-sidebar {
+      background: #0F172A;
+      color: #CBD5E1;
+      border-right: 1px solid rgba(255, 255, 255, 0.08);
+    }
+    .erp-sidebar-card {
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+    }
+    .erp-nav-item:hover {
+      background: #1E293B;
+      color: #FFFFFF;
+    }
+    .erp-card-shadow {
+      box-shadow: 0 2px 10px rgba(15, 23, 42, 0.05), 0 1px 2px rgba(15, 23, 42, 0.03);
+    }
+    .erp-login-shadow {
+      box-shadow: 0 12px 32px rgba(15, 23, 42, 0.08), 0 2px 6px rgba(15, 23, 42, 0.04);
+    }
+    .tabular { font-variant-numeric: tabular-nums; }
+    @media print {
+      .no-print { display: none !important; }
+      body { background: #fff !important; color: #000 !important; }
+      .print-area { position: static !important; box-shadow: none !important; border: none !important; max-width: 100% !important; width: 100% !important; margin: 0 !important; }
+    }
+    .scroll-thin::-webkit-scrollbar { height: 6px; width: 6px; }
+    .scroll-thin::-webkit-scrollbar-thumb { background: #CBD5E1; border-radius: 999px; }
+  </style>
+</head>
+<body class="erp-theme antialiased m-0 p-0">
+  <div id="app"></div>
+  <div id="modal-root"></div>
+  <div id="toast-root" class="fixed bottom-4 right-4 z-[200] flex flex-col gap-2 no-print"></div>
+
+  <script>
+    // =========================================================================
+    // STORAGE & SEED DATA (Mirrors PostgreSQL 16 schema in school-erp-poc)
+    // =========================================================================
+    const STORE_KEY = 'cloudbase_erp_poc_v1';
+    const PLAN_FEES = { trial: 0, starter: 6999, growth: 14999, enterprise: 24999 };
+
+    function isoDaysAgo(n) {
+      const d = new Date(); d.setDate(d.getDate() - n);
+      return d.toISOString().slice(0, 10);
+    }
+    function isoDaysAhead(n) {
+      const d = new Date(); d.setDate(d.getDate() + n);
+      return d.toISOString().slice(0, 10);
+    }
+    function shortDayLabel(iso) {
+      const d = new Date(iso + 'T00:00:00');
+      return d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short' });
+    }
+    function formatINR(v) {
+      return new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(Number(v || 0));
+    }
+    function formatDate(iso) {
+      if (!iso) return '—';
+      const d = new Date(String(iso).slice(0, 10) + 'T00:00:00');
+      if (isNaN(d)) return String(iso);
+      return d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+    }
+    function computeGrade(marks, maxMarks) {
+      if (marks === '' || marks === null || marks === undefined || !maxMarks) return '—';
+      const pct = (Number(marks) / Number(maxMarks)) * 100;
+      if (pct >= 91) return 'A1';
+      if (pct >= 81) return 'A2';
+      if (pct >= 71) return 'B1';
+      if (pct >= 61) return 'B2';
+      if (pct >= 51) return 'C1';
+      if (pct >= 41) return 'C2';
+      if (pct >= 35) return 'D';
+      return 'E';
+    }
+    function computeInvoiceStatus(amount, paidAmount, dueDate) {
+      if (Number(paidAmount) >= Number(amount) && Number(amount) > 0) return 'paid';
+      if (Number(paidAmount) > 0) return 'partial';
+      return dueDate < isoDaysAgo(0) ? 'overdue' : 'pending';
+    }
+    function esc(s) {
+      return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    }
+    function uid(prefix) {
+      return prefix + '-' + Math.random().toString(36).slice(2, 9);
+    }
+
+    function createSeed() {
+      const tenants = [
+        { id: 't-dpa', name: 'Delhi Public Academy', code: 'DPA', subdomain: 'dpa', board: 'CBSE', city: 'Bengaluru', state: 'Karnataka', contactEmail: 'principal@dpa.edu.in', contactPhone: '+91 80 4123 9001', academicYear: '2026-27', plan: 'growth', monthlyFeeInr: 14999, status: 'active', accentColor: '#0F766E' },
+        { id: 't-sxc', name: "St. Xavier's Convent School", code: 'SXC', subdomain: 'sxc', board: 'ICSE', city: 'Pune', state: 'Maharashtra', contactEmail: 'admin@sxc.edu.in', contactPhone: '+91 20 2612 4480', academicYear: '2026-27', plan: 'enterprise', monthlyFeeInr: 24999, status: 'active', accentColor: '#1D4ED8' },
+        { id: 't-gvi', name: 'Green Valley International', code: 'GVI', subdomain: 'gvi', board: 'State Board', city: 'Hyderabad', state: 'Telangana', contactEmail: 'office@gvi.edu.in', contactPhone: '+91 40 2355 7711', academicYear: '2026-27', plan: 'trial', monthlyFeeInr: 0, status: 'trial', accentColor: '#B45309' },
+      ];
+
+      const users = [
+        { id: 'u-sa', tenantId: null, fullName: 'Platform Super Admin', email: 'superadmin@cloudbase-erp.in', password: 'Admin@123', role: 'super_admin' },
+        { id: 'u-dpa', tenantId: 't-dpa', fullName: 'Ananya Deshmukh', email: 'admin@dpa.edu.in', password: 'School@123', role: 'school_admin' },
+        { id: 'u-sxc', tenantId: 't-sxc', fullName: 'Fr. Thomas Dsouza', email: 'admin@sxc.edu.in', password: 'School@123', role: 'school_admin' },
+        { id: 'u-gvi', tenantId: 't-gvi', fullName: 'Srinivas Rao', email: 'admin@gvi.edu.in', password: 'School@123', role: 'school_admin' },
+      ];
+
+      const teachers = [
+        { id: 'tc-1', tenantId: 't-dpa', code: 'DPA-T001', fullName: 'Dr. Rajesh Kulkarni', email: 'rajesh.k@dpa.edu.in', phone: '+91 98450 11223', department: 'Mathematics', subjects: ['Mathematics', 'Statistics'], qualification: 'Ph.D. Maths', salary: 72000, joiningDate: '2021-06-15', status: 'active' },
+        { id: 'tc-2', tenantId: 't-dpa', code: 'DPA-T002', fullName: 'Meera Nair', email: 'meera.n@dpa.edu.in', phone: '+91 98450 22334', department: 'Science', subjects: ['Physics', 'Chemistry'], qualification: 'M.Sc. Physics, B.Ed', salary: 64000, joiningDate: '2022-04-01', status: 'active' },
+        { id: 'tc-3', tenantId: 't-dpa', code: 'DPA-T003', fullName: 'Siddharth Rao', email: 'siddharth.r@dpa.edu.in', phone: '+91 98450 33445', department: 'English', subjects: ['English Literature', 'Grammar'], qualification: 'M.A. English, B.Ed', salary: 58000, joiningDate: '2020-07-10', status: 'active' },
+        { id: 'tc-4', tenantId: 't-dpa', code: 'DPA-T004', fullName: 'Kavitha Subramanian', email: 'kavitha.s@dpa.edu.in', phone: '+91 98450 44556', department: 'Computer Science', subjects: ['Computer Science', 'Python'], qualification: 'M.Tech CSE', salary: 68000, joiningDate: '2023-01-12', status: 'active' },
+        { id: 'tc-5', tenantId: 't-dpa', code: 'DPA-T005', fullName: 'Vikramaditya Joshi', email: 'vikram.j@dpa.edu.in', phone: '+91 98450 55667', department: 'Social Studies', subjects: ['History', 'Geography'], qualification: 'M.A. History, B.Ed', salary: 54000, joiningDate: '2019-06-20', status: 'on_leave' },
+        { id: 'tc-6', tenantId: 't-sxc', code: 'SXC-T001', fullName: 'Clara Fernandes', email: 'clara.f@sxc.edu.in', phone: '+91 98220 11001', department: 'English', subjects: ['English Literature', 'History'], qualification: 'M.A. Literature', salary: 69000, joiningDate: '2018-06-01', status: 'active' },
+        { id: 'tc-7', tenantId: 't-sxc', code: 'SXC-T002', fullName: 'Sanjay Gokhale', email: 'sanjay.g@sxc.edu.in', phone: '+91 98220 11002', department: 'Mathematics', subjects: ['Mathematics'], qualification: 'M.Sc. Maths, B.Ed', salary: 71000, joiningDate: '2019-07-15', status: 'active' },
+        { id: 'tc-8', tenantId: 't-sxc', code: 'SXC-T003', fullName: 'Neha Chavan', email: 'neha.c@sxc.edu.in', phone: '+91 98220 11003', department: 'Science', subjects: ['Biology', 'Chemistry'], qualification: 'M.Sc. Biotech', salary: 62000, joiningDate: '2021-04-10', status: 'active' },
+        { id: 'tc-9', tenantId: 't-gvi', code: 'GVI-T001', fullName: 'Lakshmi Devi', email: 'lakshmi.d@gvi.edu.in', phone: '+91 98490 33001', department: 'Mathematics', subjects: ['Mathematics'], qualification: 'M.Sc. Maths', salary: 48000, joiningDate: '2024-06-01', status: 'active' },
+        { id: 'tc-10', tenantId: 't-gvi', code: 'GVI-T002', fullName: 'Karthik Reddy', email: 'karthik.r@gvi.edu.in', phone: '+91 98490 33002', department: 'Science', subjects: ['General Science'], qualification: 'M.Sc. Physics', salary: 46000, joiningDate: '2024-07-10', status: 'active' },
+      ];
+
+      const classes = [
+        { id: 'c-dpa-8a', tenantId: 't-dpa', name: 'Grade 8', section: 'A', academicYear: '2026-27', classTeacherId: 'tc-1', room: 'B-201', capacity: 35 },
+        { id: 'c-dpa-9a', tenantId: 't-dpa', name: 'Grade 9', section: 'A', academicYear: '2026-27', classTeacherId: 'tc-2', room: 'B-301', capacity: 35 },
+        { id: 'c-dpa-10a', tenantId: 't-dpa', name: 'Grade 10', section: 'A', academicYear: '2026-27', classTeacherId: 'tc-3', room: 'B-401', capacity: 40 },
+        { id: 'c-sxc-7a', tenantId: 't-sxc', name: 'Grade 7', section: 'A', academicYear: '2026-27', classTeacherId: 'tc-6', room: 'St-102', capacity: 36 },
+        { id: 'c-sxc-10b', tenantId: 't-sxc', name: 'Grade 10', section: 'B', academicYear: '2026-27', classTeacherId: 'tc-7', room: 'St-204', capacity: 36 },
+        { id: 'c-gvi-6a', tenantId: 't-gvi', name: 'Grade 6', section: 'A', academicYear: '2026-27', classTeacherId: 'tc-9', room: 'G-101', capacity: 30 },
+        { id: 'c-gvi-8b', tenantId: 't-gvi', name: 'Grade 8', section: 'B', academicYear: '2026-27', classTeacherId: 'tc-10', room: 'G-202', capacity: 30 },
+      ];
+
+      const students = [
+        { id: 's-1', tenantId: 't-dpa', admNo: 'DPA-2026-001', fullName: 'Aarav Sharma', gender: 'Male', classId: 'c-dpa-8a', rollNo: 1, guardianName: 'Suresh Sharma', guardianPhone: '+91 99001 10001', address: 'Indiranagar, Bengaluru', status: 'active' },
+        { id: 's-2', tenantId: 't-dpa', admNo: 'DPA-2026-002', fullName: 'Diya Patel', gender: 'Female', classId: 'c-dpa-8a', rollNo: 2, guardianName: 'Nilesh Patel', guardianPhone: '+91 99001 10002', address: 'Koramangala, Bengaluru', status: 'active' },
+        { id: 's-3', tenantId: 't-dpa', admNo: 'DPA-2026-003', fullName: 'Rohan Iyer', gender: 'Male', classId: 'c-dpa-8a', rollNo: 3, guardianName: 'Venkat Iyer', guardianPhone: '+91 99001 10003', address: 'HSR Layout, Bengaluru', status: 'active' },
+        { id: 's-4', tenantId: 't-dpa', admNo: 'DPA-2026-004', fullName: 'Anvi Reddy', gender: 'Female', classId: 'c-dpa-9a', rollNo: 1, guardianName: 'Prakash Reddy', guardianPhone: '+91 99001 10004', address: 'Bellandur, Bengaluru', status: 'active' },
+        { id: 's-5', tenantId: 't-dpa', admNo: 'DPA-2026-005', fullName: 'Kabir Verma', gender: 'Male', classId: 'c-dpa-9a', rollNo: 2, guardianName: 'Amit Verma', guardianPhone: '+91 99001 10005', address: 'Whitefield, Bengaluru', status: 'active' },
+        { id: 's-6', tenantId: 't-dpa', admNo: 'DPA-2026-006', fullName: 'Ishita Banerjee', gender: 'Female', classId: 'c-dpa-9a', rollNo: 3, guardianName: 'Subir Banerjee', guardianPhone: '+91 99001 10006', address: 'Marathahalli, Bengaluru', status: 'active' },
+        { id: 's-7', tenantId: 't-dpa', admNo: 'DPA-2026-007', fullName: 'Reyansh Kapoor', gender: 'Male', classId: 'c-dpa-10a', rollNo: 1, guardianName: 'Manoj Kapoor', guardianPhone: '+91 99001 10007', address: 'Sadashivanagar, Bengaluru', status: 'active' },
+        { id: 's-8', tenantId: 't-dpa', admNo: 'DPA-2026-008', fullName: 'Zoya Khan', gender: 'Female', classId: 'c-dpa-10a', rollNo: 2, guardianName: 'Farhan Khan', guardianPhone: '+91 99001 10008', address: 'Frazer Town, Bengaluru', status: 'active' },
+        { id: 's-9', tenantId: 't-dpa', admNo: 'DPA-2026-009', fullName: 'Aditya Shetty', gender: 'Male', classId: 'c-dpa-10a', rollNo: 3, guardianName: 'Harish Shetty', guardianPhone: '+91 99001 10009', address: 'Rajajinagar, Bengaluru', status: 'active' },
+        { id: 's-10', tenantId: 't-dpa', admNo: 'DPA-2026-010', fullName: 'Nisha Bhat', gender: 'Female', classId: 'c-dpa-10a', rollNo: 4, guardianName: 'Ganesh Bhat', guardianPhone: '+91 99001 10010', address: 'Banashankari, Bengaluru', status: 'active' },
+
+        { id: 's-11', tenantId: 't-sxc', admNo: 'SXC-2026-001', fullName: 'Aryan Bhosale', gender: 'Male', classId: 'c-sxc-7a', rollNo: 1, guardianName: 'Vikram Bhosale', guardianPhone: '+91 98500 20001', address: 'Koregaon Park, Pune', status: 'active' },
+        { id: 's-12', tenantId: 't-sxc', admNo: 'SXC-2026-002', fullName: 'Riya Kadam', gender: 'Female', classId: 'c-sxc-7a', rollNo: 2, guardianName: 'Sandeep Kadam', guardianPhone: '+91 98500 20002', address: 'Baner, Pune', status: 'active' },
+        { id: 's-13', tenantId: 't-sxc', admNo: 'SXC-2026-003', fullName: 'Ethan Pinto', gender: 'Male', classId: 'c-sxc-7a', rollNo: 3, guardianName: 'Mark Pinto', guardianPhone: '+91 98500 20003', address: 'Camp, Pune', status: 'active' },
+        { id: 's-14', tenantId: 't-sxc', admNo: 'SXC-2026-004', fullName: 'Chloe Vaz', gender: 'Female', classId: 'c-sxc-10b', rollNo: 1, guardianName: 'Kevin Vaz', guardianPhone: '+91 98500 20004', address: 'Viman Nagar, Pune', status: 'active' },
+        { id: 's-15', tenantId: 't-sxc', admNo: 'SXC-2026-005', fullName: 'Omkar Jadhav', gender: 'Male', classId: 'c-sxc-10b', rollNo: 2, guardianName: 'Ashok Jadhav', guardianPhone: '+91 98500 20005', address: 'Wakad, Pune', status: 'active' },
+        { id: 's-16', tenantId: 't-sxc', admNo: 'SXC-2026-006', fullName: 'Ira Kulkarni', gender: 'Female', classId: 'c-sxc-10b', rollNo: 3, guardianName: 'Prasad Kulkarni', guardianPhone: '+91 98500 20006', address: 'Deccan, Pune', status: 'active' },
+
+        { id: 's-17', tenantId: 't-gvi', admNo: 'GVI-2026-001', fullName: 'Sai Charan', gender: 'Male', classId: 'c-gvi-6a', rollNo: 1, guardianName: 'Venkatesh G.', guardianPhone: '+91 90001 40001', address: 'Gachibowli, Hyderabad', status: 'active' },
+        { id: 's-18', tenantId: 't-gvi', admNo: 'GVI-2026-002', fullName: 'Harshitha V.', gender: 'Female', classId: 'c-gvi-6a', rollNo: 2, guardianName: 'Ramesh V.', guardianPhone: '+91 90001 40002', address: 'Madhapur, Hyderabad', status: 'active' },
+        { id: 's-19', tenantId: 't-gvi', admNo: 'GVI-2026-003', fullName: 'Keerthi M.', gender: 'Female', classId: 'c-gvi-8b', rollNo: 1, guardianName: 'Mohan M.', guardianPhone: '+91 90001 40003', address: 'Kukatpally, Hyderabad', status: 'active' },
+        { id: 's-20', tenantId: 't-gvi', admNo: 'GVI-2026-004', fullName: 'Nikhil P.', gender: 'Male', classId: 'c-gvi-8b', rollNo: 2, guardianName: 'Raghu P.', guardianPhone: '+91 90001 40004', address: 'Banjara Hills, Hyderabad', status: 'active' },
+      ];
+
+      // 7-day attendance seed
+      const attendance = [];
+      const statuses = ['present', 'present', 'present', 'present', 'present', 'late', 'absent', 'present', 'excused', 'present'];
+      students.forEach((s, idx) => {
+        for (let d = 6; d >= 0; d--) {
+          const st = statuses[(idx * 5 + d * 3) % statuses.length];
+          attendance.push({
+            tenantId: s.tenantId,
+            studentId: s.id,
+            classId: s.classId,
+            date: isoDaysAgo(d),
+            status: st,
+            remarks: st === 'late' ? 'Bus delay' : st === 'absent' ? 'Uninformed leave' : st === 'excused' ? 'Medical note' : '',
+          });
+        }
+      });
+
+      // Invoices & payments
+      const invoices = [];
+      const payments = [];
+      const modes = ['UPI', 'Bank Transfer', 'Card', 'Cash', 'Cheque'];
+      students.forEach((s, idx) => {
+        const base = s.tenantId === 't-dpa' ? 18500 : s.tenantId === 't-sxc' ? 22000 : 12000;
+        const code = tenants.find((t) => t.id === s.tenantId).code;
+        let paid = base;
+        let due = isoDaysAgo(8);
+        if (idx % 4 === 1) { paid = Math.round(base * 0.5); due = isoDaysAhead(12); }
+        else if (idx % 4 === 2) { paid = 0; due = isoDaysAhead(18); }
+        else if (idx % 4 === 3) { paid = 0; due = isoDaysAgo(10); }
+        const status = computeInvoiceStatus(base, paid, due);
+        const invId = 'inv-' + (idx + 1);
+        const invNo = `INV-${code}-${String(idx + 1).padStart(4, '0')}`;
+        invoices.push({ id: invId, tenantId: s.tenantId, invoiceNo: invNo, studentId: s.id, title: 'Quarterly Tuition Fee — Term 2', category: 'Tuition', amount: base, paidAmount: paid, dueDate: due, status, term: 'Term 2 (2026-27)' });
+        if (paid > 0) {
+          payments.push({
+            id: 'pay-' + (idx + 1), tenantId: s.tenantId, receiptNo: `RCP-${code}-${String(idx + 1).padStart(4, '0')}`,
+            invoiceId: invId, studentId: s.id, amount: paid, paymentMode: modes[idx % modes.length],
+            referenceNo: `TXN2026${1000 + idx * 71}`, paidAt: isoDaysAgo((idx % 7) + 1),
+          });
+        }
+      });
+
+      const exams = [
+        { id: 'ex-1', tenantId: 't-dpa', name: 'Mid-Term Mathematics', term: 'Mid-Term 2026-27', classId: 'c-dpa-10a', subject: 'Mathematics', date: isoDaysAgo(12), maxMarks: 100, passingMarks: 35 },
+        { id: 'ex-2', tenantId: 't-dpa', name: 'Mid-Term Science', term: 'Mid-Term 2026-27', classId: 'c-dpa-10a', subject: 'Science', date: isoDaysAgo(9), maxMarks: 100, passingMarks: 35 },
+        { id: 'ex-3', tenantId: 't-dpa', name: 'Pre-Board Computer Science', term: 'Term 2 (2026-27)', classId: 'c-dpa-10a', subject: 'Computer Science', date: isoDaysAhead(10), maxMarks: 100, passingMarks: 35 },
+        { id: 'ex-4', tenantId: 't-sxc', name: 'ICSE Mock Mathematics', term: 'Term 2 (2026-27)', classId: 'c-sxc-10b', subject: 'Mathematics', date: isoDaysAgo(8), maxMarks: 100, passingMarks: 40 },
+        { id: 'ex-5', tenantId: 't-gvi', name: 'Quarterly Science Test', term: 'Term 1 (2026-27)', classId: 'c-gvi-8b', subject: 'General Science', date: isoDaysAgo(5), maxMarks: 50, passingMarks: 18 },
+      ];
+
+      const grades = [
+        { tenantId: 't-dpa', examId: 'ex-1', studentId: 's-7', marks: 88, remarks: 'Strong problem solving' },
+        { tenantId: 't-dpa', examId: 'ex-1', studentId: 's-8', marks: 94, remarks: 'Top scorer!' },
+        { tenantId: 't-dpa', examId: 'ex-1', studentId: 's-9', marks: 73, remarks: 'Consistent effort' },
+        { tenantId: 't-dpa', examId: 'ex-1', studentId: 's-10', marks: 66, remarks: 'Practice trigonometry' },
+        { tenantId: 't-dpa', examId: 'ex-2', studentId: 's-7', marks: 82, remarks: 'Good conceptual clarity' },
+        { tenantId: 't-dpa', examId: 'ex-2', studentId: 's-8', marks: 91, remarks: 'Excellent lab work' },
+        { tenantId: 't-dpa', examId: 'ex-2', studentId: 's-9', marks: 68, remarks: 'Can improve diagrams' },
+        { tenantId: 't-dpa', examId: 'ex-2', studentId: 's-10', marks: 76, remarks: 'Steady improvement' },
+        { tenantId: 't-sxc', examId: 'ex-4', studentId: 's-14', marks: 89, remarks: 'Well structured steps' },
+        { tenantId: 't-sxc', examId: 'ex-4', studentId: 's-15', marks: 74, remarks: 'Good attempt' },
+        { tenantId: 't-sxc', examId: 'ex-4', studentId: 's-16', marks: 93, remarks: 'Outstanding accuracy' },
+        { tenantId: 't-gvi', examId: 'ex-5', studentId: 's-19', marks: 44, remarks: 'Very good' },
+        { tenantId: 't-gvi', examId: 'ex-5', studentId: 's-20', marks: 36, remarks: 'Review chapter 4' },
+      ];
+
+      return { tenants, users, teachers, classes, students, attendance, invoices, payments, exams, grades };
+    }
+
+    function safeGet(key) {
+      try { return window.localStorage.getItem(key); } catch { return null; }
+    }
+    function safeSet(key, val) {
+      try { window.localStorage.setItem(key, val); } catch {}
+    }
+    function safeRemove(key) {
+      try { window.localStorage.removeItem(key); } catch {}
+    }
+
+    function loadDB() {
+      try {
+        const raw = safeGet(STORE_KEY);
+        if (raw) return JSON.parse(raw);
+      } catch {}
+      const seed = createSeed();
+      safeSet(STORE_KEY, JSON.stringify(seed));
+      return seed;
+    }
+
+    let db = loadDB();
+    function saveDB() {
+      safeSet(STORE_KEY, JSON.stringify(db));
+    }
+
+    let pendingConfirm = null;
+    function confirmAction(title, message, onConfirm) {
+      pendingConfirm = onConfirm;
+      openModal(title, `<p class="text-sm text-[var(--muted-foreground)]">${esc(message)}</p>`, `
+        <button onclick="pendingConfirm=null;closeModal()" class="px-3.5 py-2 rounded-lg border border-[var(--border)] text-xs font-semibold">Cancel</button>
+        <button onclick="const fn=pendingConfirm;pendingConfirm=null;closeModal();if(fn)fn();" class="px-4 py-2 rounded-lg bg-[var(--error)] text-white text-xs font-semibold">Confirm</button>
+      `);
+    }
+
+    // Session state
+    let state = {
+      user: null,
+      activeTenantId: null,
+      view: 'super-admin', // 'super-admin' | 'dashboard' | 'students' | 'teachers' | 'attendance' | 'fees' | 'exams'
+      mobileNavOpen: false,
+      loginEmail: 'superadmin@cloudbase-erp.in',
+      loginPassword: 'Admin@123',
+      loginError: '',
+      saSearch: '', saStatus: '',
+      stSearch: '', stClass: '',
+      tcTab: 'teachers', tcSearch: '', tcDept: '',
+      attTab: 'mark', attClass: '', attDate: isoDaysAgo(0),
+      feeTab: 'invoices', feeSearch: '', feeStatus: '',
+      reportStudentId: '',
+    };
+
+    // =========================================================================
+    // ICONS (inline SVG, no external CDN)
+    // =========================================================================
+    const ICONS = {
+      cap: '<path d="M22 10L12 5 2 10l10 5 10-5z"/><path d="M6 12v5c3 3 9 3 12 0v-5"/>',
+      building: '<rect x="4" y="2" width="16" height="20" rx="2"/><path d="M9 22v-4h6v4M8 6h.01M16 6h.01M12 6h.01M12 10h.01M12 14h.01M16 10h.01M16 14h.01M8 10h.01M8 14h.01"/>',
+      grid: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/>',
+      users: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/>',
+      calendar: '<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18M9 16l2 2 4-4"/>',
+      receipt: '<path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z"/><path d="M14 8H8M16 12H8M13 16H8"/>',
+      clipboard: '<rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2M9 12h6M9 16h6"/>',
+      shield: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/>',
+      plus: '<path d="M12 5v14M5 12h14"/>',
+      logout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/>',
+      menu: '<path d="M4 6h16M4 12h16M4 18h16"/>',
+      x: '<path d="M18 6 6 18M6 6l12 12"/>',
+      search: '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
+      back: '<path d="m12 19-7-7 7-7M19 12H5"/>',
+      print: '<polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/>',
+      refresh: '<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/>',
+      eye: '<path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/>',
+      trash: '<path d="M3 6h18M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/>',
+      edit: '<path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/>',
+      lock: '<rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
+      check: '<path d="M20 6 9 17l-5-5"/>',
+      file: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/>',
+    };
+    function icon(name, cls = 'w-4 h-4') {
+      return `<svg class="${cls} shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS[name] || ''}</svg>`;
+    }
+
+    function toast(msg, type = 'ok') {
+      const root = document.getElementById('toast-root');
+      const el = document.createElement('div');
+      const bg = type === 'error' ? 'bg-[var(--error)] text-white' : 'bg-[var(--primary)] text-[var(--primary-foreground)]';
+      el.className = `${bg} px-4 py-2.5 rounded-lg shadow-lg text-xs font-medium flex items-center gap-2 border border-black/10`;
+      el.innerHTML = `${icon(type === 'error' ? 'x' : 'check', 'w-3.5 h-3.5')}<span>${esc(msg)}</span>`;
+      root.appendChild(el);
+      setTimeout(() => el.remove(), 3200);
+    }
+
+    function statusBadge(st) {
+      const s = String(st || '').toLowerCase();
+      const map = {
+        active: 'bg-[var(--success)]/15 text-[var(--success)]',
+        paid: 'bg-[var(--success)]/15 text-[var(--success)]',
+        present: 'bg-[var(--success)]/15 text-[var(--success)]',
+        trial: 'bg-[var(--warning)]/15 text-[var(--warning)]',
+        partial: 'bg-[var(--warning)]/15 text-[var(--warning)]',
+        late: 'bg-[var(--warning)]/15 text-[var(--warning)]',
+        on_leave: 'bg-[var(--warning)]/15 text-[var(--warning)]',
+        pending: 'bg-[var(--link)]/15 text-[var(--link)]',
+        excused: 'bg-[var(--link)]/15 text-[var(--link)]',
+        suspended: 'bg-[var(--error)]/15 text-[var(--error)]',
+        overdue: 'bg-[var(--error)]/15 text-[var(--error)]',
+        absent: 'bg-[var(--error)]/15 text-[var(--error)]',
+      };
+      return `<span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold capitalize ${map[s] || 'bg-[var(--secondary)] text-[var(--secondary-foreground)]'}">${esc(String(st).replace('_', ' '))}</span>`;
+    }
+
+    function closeModal() {
+      document.getElementById('modal-root').innerHTML = '';
+    }
+    function openModal(title, bodyHtml, footerHtml = '', wide = false) {
+      document.getElementById('modal-root').innerHTML = `
+        <div class="fixed inset-0 z-[100] bg-black/50 flex items-center justify-center p-4" onclick="closeModal()">
+          <div class="print-area bg-[var(--card)] text-[var(--foreground)] border border-[var(--border)] rounded-xl shadow-2xl w-full ${wide ? 'max-w-3xl' : 'max-w-xl'} max-h-[90vh] flex flex-col overflow-hidden" onclick="event.stopPropagation()">
+            <div class="no-print flex items-center justify-between px-5 py-3.5 border-b border-[var(--border)]">
+              <h3 class="font-semibold text-base">${esc(title)}</h3>
+              <button onclick="closeModal()" class="p-1 rounded-md text-[var(--muted-foreground)] hover:bg-[var(--secondary)]">${icon('x', 'w-4 h-4')}</button>
+            </div>
+            <div class="p-5 overflow-y-auto scroll-thin flex-1">${bodyHtml}</div>
+            ${footerHtml ? `<div class="no-print px-5 py-3 border-t border-[var(--border)] bg-[var(--background)]/60 flex justify-end gap-2">${footerHtml}</div>` : ''}
+          </div>
+        </div>
+      `;
+    }
+
+    // Tenant helpers
+    function getTenant(id = state.activeTenantId) {
+      return db.tenants.find((t) => t.id === id) || null;
+    }
+    function className(classId) {
+      const c = db.classes.find((x) => x.id === classId);
+      return c ? `${c.name} - ${c.section}` : 'Unassigned';
+    }
+    function studentAttPct(studentId) {
+      const rows = db.attendance.filter((a) => a.studentId === studentId);
+      if (!rows.length) return 0;
+      const ok = rows.filter((a) => a.status === 'present' || a.status === 'late').length;
+      return Math.round((ok / rows.length) * 100);
+    }
+    function studentDue(studentId) {
+      return db.invoices.filter((i) => i.studentId === studentId).reduce((acc, i) => acc + Math.max(0, i.amount - i.paidAmount), 0);
+    }
+
+    // =========================================================================
+    // LOGIN & NAVIGATION
+    // =========================================================================
+    function renderLogin() {
+      const demoButtons = db.users.map((u) => {
+        const t = u.tenantId ? getTenant(u.tenantId) : null;
+        return `
+          <button type="button" onclick="quickLogin('${esc(u.email)}','${esc(u.password)}')"
+            class="text-left p-2.5 rounded-lg border border-[var(--border)] bg-[var(--background)] hover:border-[var(--primary)] transition">
+            <div class="font-semibold text-xs text-[var(--foreground)] truncate">${esc(t ? t.name : 'Super Admin')}</div>
+            <div class="text-xs text-[var(--muted-foreground)] truncate">${esc(t ? `${t.board} · ${t.city} (${t.plan})` : 'Platform & Onboarding')}</div>
+          </button>
+        `;
+      }).join('');
+
+      return `
+        <div class="min-h-screen grid grid-cols-1 lg:grid-cols-12 bg-[#F4F6F8]">
+          <div class="hidden lg:flex lg:col-span-6 flex-col justify-between p-12 erp-hero">
+            <div class="flex items-center gap-3 relative z-10">
+              <div class="w-10 h-10 rounded-xl bg-[#0F766E] text-white flex items-center justify-center shadow-md">${icon('cap', 'w-5 h-5')}</div>
+              <div>
+                <div class="font-bold text-lg leading-tight text-white">CloudBase School ERP</div>
+                <div class="text-xs text-[#94A3B8]">Multi-Tenant Cloud Platform</div>
+              </div>
+            </div>
+
+            <div class="space-y-6 max-w-lg relative z-10">
+              <h1 class="text-3xl font-bold tracking-tight leading-tight text-white">One multi-tenant cloud platform for every school.</h1>
+              <p class="text-sm text-[#CBD5E1] leading-relaxed">
+                A full-stack Proof of Concept built on Node.js, React, and PostgreSQL 16 with enforced Row-Level Security (RLS) — ready to deploy on Google Cloud Run and Cloud SQL.
+              </p>
+              <div class="space-y-3">
+                <div class="flex gap-3 p-3.5 rounded-xl erp-hero-card">
+                  <div class="text-[#5EEAD4] mt-0.5">${icon('shield', 'w-5 h-5')}</div>
+                  <div>
+                    <div class="font-semibold text-sm text-[#F8FAFC]">Database-Level Tenant Isolation</div>
+                    <div class="text-xs text-[#94A3B8]">Shared PostgreSQL schema protected by FORCE Row-Level Security policies via a non-superuser role.</div>
+                  </div>
+                </div>
+                <div class="flex gap-3 p-3.5 rounded-xl erp-hero-card">
+                  <div class="text-[#5EEAD4] mt-0.5">${icon('building', 'w-5 h-5')}</div>
+                  <div>
+                    <div class="font-semibold text-sm text-[#F8FAFC]">Instant School Onboarding</div>
+                    <div class="text-xs text-[#94A3B8]">Provision a new school tenant, admin login, and starter classes in one atomic SQL transaction.</div>
+                  </div>
+                </div>
+                <div class="flex gap-3 p-3.5 rounded-xl erp-hero-card">
+                  <div class="text-[#5EEAD4] mt-0.5">${icon('clipboard', 'w-5 h-5')}</div>
+                  <div>
+                    <div class="font-semibold text-sm text-[#F8FAFC]">Complete ERP POC Modules</div>
+                    <div class="text-xs text-[#94A3B8]">Students, teachers, attendance sheets, fee invoicing &amp; receipts, exams, grading, and report cards.</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="text-xs text-[#94A3B8] relative z-10">PostgreSQL 16 · Multi-Tenant RLS · INR (₹) · Cloud Run Ready</div>
+          </div>
+
+          <div class="lg:col-span-6 flex items-center justify-center p-6 sm:p-10 bg-[#F4F6F8]">
+            <div class="w-full max-w-md bg-white border border-[#E2E8F0] rounded-2xl p-6 sm:p-8 erp-login-shadow">
+              <div class="flex lg:hidden items-center gap-2.5 mb-5">
+                <div class="w-9 h-9 rounded-lg bg-[#0F766E] text-white flex items-center justify-center">${icon('cap', 'w-5 h-5')}</div>
+                <div class="font-bold text-base text-[#0F172A]">CloudBase School ERP</div>
+              </div>
+
+              <h2 class="text-xl font-bold mb-1 text-[#0F172A]">Sign in to CloudBase ERP</h2>
+              <p class="text-xs text-[var(--muted-foreground)] mb-5">Click any demo account below for instant access, or sign in with credentials.</p>
+
+              ${state.loginError ? `<div class="mb-4 px-3 py-2 rounded-lg bg-[var(--error)]/15 text-[var(--error)] text-xs font-medium">${esc(state.loginError)}</div>` : ''}
+
+              <form onsubmit="handleLogin(event)" class="space-y-3.5">
+                <div>
+                  <label class="block text-xs font-semibold text-[var(--muted-foreground)] mb-1">Email Address</label>
+                  <input id="login-email" type="email" required value="${esc(state.loginEmail)}"
+                    class="w-full px-3 py-2 rounded-lg border border-[var(--border)] bg-[var(--background)] text-sm focus:outline-none focus:border-[var(--primary)]" />
+                </div>
+                <div>
+                  <label class="block text-xs font-semibold text-[var(--muted-foreground)] mb-1">Password</label>
+                  <input id="login-pass" type="password" required value="${esc(state.loginPassword)}"
+                    class="w-full px-3 py-2 rounded-lg border border-[var(--border)] bg-[var(--background)] text-sm focus:outline-none focus:border-[var(--primary)]" />
+                </div>
+                <button type="submit" class="w-full flex items-center justify-center gap-2 py-2.5 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] font-semibold text-sm hover:opacity-95 transition">
+                  ${icon('lock', 'w-4 h-4')} Sign In
+                </button>
+              </form>
+
+              <div class="mt-6 pt-5 border-t border-[var(--border)]">
+                <div class="text-xs font-semibold uppercase tracking-wider text-[var(--muted-foreground)] mb-2.5">One-Click Demo Access</div>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">${demoButtons}</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function handleLogin(e) {
+      e.preventDefault();
+      const email = document.getElementById('login-email').value.trim().toLowerCase();
+      const pass = document.getElementById('login-pass').value;
+      const u = db.users.find((x) => x.email.toLowerCase() === email && x.password === pass);
+      if (!u) {
+        state.loginError = 'Invalid email or password.';
+        render(); return;
+      }
+      if (u.tenantId) {
+        const t = getTenant(u.tenantId);
+        if (t && t.status === 'suspended') {
+          state.loginError = 'This school tenant is currently suspended.';
+          render(); return;
+        }
+      }
+      state.user = u;
+      state.loginError = '';
+      state.activeTenantId = u.tenantId || null;
+      state.view = u.role === 'super_admin' ? 'super-admin' : 'dashboard';
+      initTenantDefaults();
+      render();
+      toast(`Signed in as ${u.fullName}`);
+    }
+
+    function quickLogin(email, pass) {
+      state.loginEmail = email;
+      state.loginPassword = pass;
+      const u = db.users.find((x) => x.email === email && x.password === pass);
+      if (!u) return;
+      state.user = u;
+      state.loginError = '';
+      state.activeTenantId = u.tenantId || null;
+      state.view = u.role === 'super_admin' ? 'super-admin' : 'dashboard';
+      initTenantDefaults();
+      render();
+      toast(`Signed in as ${u.fullName}`);
+    }
+
+    function initTenantDefaults() {
+      if (!state.activeTenantId) return;
+      const tc = db.classes.filter((c) => c.tenantId === state.activeTenantId);
+      state.attClass = tc[0]?.id || '';
+      const ts = db.students.filter((s) => s.tenantId === state.activeTenantId);
+      state.reportStudentId = ts[0]?.id || '';
+      state.stClass = '';
+    }
+
+    function logout() {
+      state.user = null;
+      state.activeTenantId = null;
+      state.mobileNavOpen = false;
+      render();
+    }
+
+    function enterTenant(tenantId) {
+      state.activeTenantId = tenantId;
+      state.view = 'dashboard';
+      state.mobileNavOpen = false;
+      initTenantDefaults();
+      render();
+      const t = getTenant(tenantId);
+      toast(`Entered ${t.name} (${t.code}) workspace`);
+    }
+
+    function exitTenant() {
+      state.activeTenantId = null;
+      state.view = 'super-admin';
+      state.mobileNavOpen = false;
+      render();
+    }
+
+    function navTo(view) {
+      state.view = view;
+      state.mobileNavOpen = false;
+      render();
+    }
+
+    function resetDemo() {
+      confirmAction('Reset Demo Data', 'Reset all demo data back to the initial 3 seeded schools?', () => {
+        safeRemove(STORE_KEY);
+        db = createSeed();
+        saveDB();
+        state.user = null;
+        state.activeTenantId = null;
+        render();
+        toast('Demo data reset!');
+      });
+    }
+
+    // =========================================================================
+    // SUPER ADMIN VIEW
+    // =========================================================================
+    function renderSuperAdmin() {
+      const q = state.saSearch.toLowerCase();
+      const rows = db.tenants.filter((t) => {
+        const mQ = !q || t.name.toLowerCase().includes(q) || t.code.toLowerCase().includes(q) || t.city.toLowerCase().includes(q);
+        const mS = !state.saStatus || t.status === state.saStatus;
+        return mQ && mS;
+      });
+      const activeCount = db.tenants.filter((t) => t.status === 'active').length;
+      const trialCount = db.tenants.filter((t) => t.status === 'trial').length;
+      const mrr = db.tenants.filter((t) => t.status === 'active').reduce((a, t) => a + Number(t.monthlyFeeInr || 0), 0);
+      const totalCollected = db.invoices.reduce((a, i) => a + i.paidAmount, 0);
+
+      // SVG Bar Chart: Students per Tenant
+      const maxSt = Math.max(5, ...db.tenants.map((t) => db.students.filter((s) => s.tenantId === t.id).length));
+      const chartBars = db.tenants.map((t, idx) => {
+        const sc = db.students.filter((s) => s.tenantId === t.id).length;
+        const tc = db.teachers.filter((x) => x.tenantId === t.id).length;
+        const bw = 28;
+        const gap = 8;
+        const x = 40 + idx * 96;
+        const sh = Math.round((sc / maxSt) * 140);
+        const th = Math.round((tc / maxSt) * 140);
+        return `
+          <rect x="${x}" y="${165 - sh}" width="${bw}" height="${sh}" rx="5" fill="var(--chart-1)" />
+          <text x="${x + bw/2}" y="${160 - sh}" text-anchor="middle" font-size="12" fill="var(--foreground)" font-weight="600">${sc}</text>
+          <rect x="${x + bw + gap}" y="${165 - th}" width="${bw}" height="${th}" rx="5" fill="var(--chart-2)" />
+          <text x="${x + bw + gap + bw/2}" y="${160 - th}" text-anchor="middle" font-size="12" fill="var(--muted-foreground)">${tc}</text>
+          <text x="${x + bw + gap/2}" y="185" text-anchor="middle" font-size="12" fill="var(--foreground)" font-weight="600">${esc(t.code)}</text>
+        `;
+      }).join('');
+
+      return `
+        <div class="space-y-5">
+          <div class="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h2 class="text-xl font-bold">Multi-Tenant Platform Console</h2>
+              <p class="text-xs sm:text-sm text-[var(--muted-foreground)]">Onboard schools, manage plans, impersonate workspaces, and verify RLS tenant isolation.</p>
+            </div>
+            <button onclick="openOnboardModal()" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] text-xs sm:text-sm font-semibold hover:opacity-95">
+              ${icon('plus', 'w-4 h-4')} Onboard New School
+            </button>
+          </div>
+
+          <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+            ${kpiCard('Total Schools', db.tenants.length, `${activeCount} active · ${trialCount} trial`, 'building')}
+            ${kpiCard('Total Students', db.students.length, 'Across all isolated tenants', 'cap')}
+            ${kpiCard('Total Faculty', db.teachers.length, 'Active & on-leave staff', 'users')}
+            ${kpiCard('Platform MRR', formatINR(mrr), `School fees collected: ${formatINR(totalCollected)}`, 'receipt')}
+          </div>
+
+          <div class="grid grid-cols-1 xl:grid-cols-3 gap-4">
+            <div class="xl:col-span-2 bg-[var(--card)] border border-[var(--border)] rounded-xl overflow-hidden">
+              <div class="p-4 border-b border-[var(--border)] flex flex-wrap items-center justify-between gap-2">
+                <h3 class="font-semibold text-sm">Schools Directory</h3>
+                <div class="flex flex-wrap items-center gap-2">
+                  <div class="relative">
+                    <span class="absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--muted-foreground)]">${icon('search', 'w-3.5 h-3.5')}</span>
+                    <input value="${esc(state.saSearch)}" oninput="state.saSearch=this.value;render();" placeholder="Search school, code..."
+                      class="pl-8 pr-3 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--background)] text-xs w-44" />
+                  </div>
+                  <select onchange="state.saStatus=this.value;render();" class="px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--background)] text-xs">
+                    <option value="">All Status</option>
+                    <option value="active" ${state.saStatus==='active'?'selected':''}>Active</option>
+                    <option value="trial" ${state.saStatus==='trial'?'selected':''}>Trial</option>
+                    <option value="suspended" ${state.saStatus==='suspended'?'selected':''}>Suspended</option>
+                  </select>
+                </div>
+              </div>
+              <div class="overflow-x-auto scroll-thin">
+                <table class="w-full text-xs sm:text-sm">
+                  <thead class="bg-[var(--background)] border-b border-[var(--border)] text-[var(--muted-foreground)] text-xs uppercase tracking-wider">
+                    <tr>
+                      <th class="text-left px-4 py-2.5 font-semibold">School</th>
+                      <th class="text-left px-3 py-2.5 font-semibold">Plan</th>
+                      <th class="text-right px-3 py-2.5 font-semibold">Students</th>
+                      <th class="text-left px-3 py-2.5 font-semibold">Status</th>
+                      <th class="text-right px-4 py-2.5 font-semibold">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody class="divide-y divide-[var(--border)]">
+                    ${rows.map((t) => {
+                      const sc = db.students.filter((s) => s.tenantId === t.id).length;
+                      return `
+                        <tr class="hover:bg-[var(--background)]/60">
+                          <td class="px-4 py-3">
+                            <div class="flex items-center gap-2.5">
+                              <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${esc(t.accentColor)}"></span>
+                              <div>
+                                <div class="font-semibold">${esc(t.name)}</div>
+                                <div class="text-xs text-[var(--muted-foreground)]"><span class="font-mono">${esc(t.code)}</span> · ${esc(t.board)} · ${esc(t.city)}</div>
+                              </div>
+                            </div>
+                          </td>
+                          <td class="px-3 py-3">
+                            <select onchange="changeTenantPlan('${t.id}', this.value)" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--background)] text-xs">
+                              ${['trial','starter','growth','enterprise'].map((p) => `<option value="${p}" ${t.plan===p?'selected':''}>${p[0].toUpperCase()+p.slice(1)}</option>`).join('')}
+                            </select>
+                          </td>
+                          <td class="px-3 py-3 text-right tabular font-semibold">${sc}</td>
+                          <td class="px-3 py-3">${statusBadge(t.status)}</td>
+                          <td class="px-4 py-3 text-right whitespace-nowrap">
+                            <button onclick="openRLSProof('${t.id}')" class="px-2 py-1 rounded-md border border-[var(--border)] bg-[var(--background)] text-xs font-medium hover:border-[var(--primary)] mr-1">RLS</button>
+                            <button onclick="enterTenant('${t.id}')" class="px-2.5 py-1 rounded-md bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-semibold mr-1">Enter</button>
+                            <button onclick="toggleTenantStatus('${t.id}')" class="px-2 py-1 rounded-md text-xs text-[var(--muted-foreground)] hover:bg-[var(--secondary)]">${t.status==='suspended'?'Activate':'Suspend'}</button>
+                          </td>
+                        </tr>
+                      `;
+                    }).join('')}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 flex flex-col">
+              <div class="flex items-center justify-between mb-3">
+                <h3 class="font-semibold text-sm">Students vs Teachers</h3>
+                <div class="flex gap-3 text-xs text-[var(--muted-foreground)]">
+                  <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm" style="background:var(--chart-1)"></span>Students</span>
+                  <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm" style="background:var(--chart-2)"></span>Teachers</span>
+                </div>
+              </div>
+              <div class="overflow-x-auto flex-1 flex items-center">
+                <svg viewBox="0 0 ${Math.max(320, 60 + db.tenants.length * 96)} 200" class="w-full h-auto max-h-56">
+                  <line x1="20" y1="165" x2="${Math.max(300, 40 + db.tenants.length * 96)}" y2="165" stroke="var(--border)" stroke-width="1" />
+                  ${chartBars}
+                </svg>
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function changeTenantPlan(id, plan) {
+      const t = getTenant(id);
+      t.plan = plan;
+      t.monthlyFeeInr = PLAN_FEES[plan] ?? 0;
+      if (plan === 'trial' && t.status === 'active') t.status = 'trial';
+      saveDB(); render(); toast(`Updated ${t.code} to ${plan} plan`);
+    }
+    function toggleTenantStatus(id) {
+      const t = getTenant(id);
+      t.status = t.status === 'suspended' ? 'active' : 'suspended';
+      saveDB(); render(); toast(`${t.name} is now ${t.status}`);
+    }
+
+    function openOnboardModal() {
+      openModal('Onboard New School Tenant', `
+        <form id="onboard-form" onsubmit="submitOnboard(event)" class="space-y-3">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div><label class="block text-xs font-semibold mb-1">School Name *</label><input name="name" required placeholder="e.g. National Public School" class="w-full px-3 py-2 rounded-lg border border-[var(--border)] bg-[var(--background)] text-sm"/></div>
+            <div><label class="block text-xs font-semibold mb-1">Short Code *</label><input name="code" required maxlength="8" placeholder="NPS" class="w-full px-3 py-2 rounded-lg border border-[var(--border)] bg-[var(--background)] text-sm font-mono uppercase"/></div>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div><label class="block text-xs font-semibold mb-1">Board</label><select name="board" class="w-full px-3 py-2 rounded-lg border border-[var(--border)] bg-[var(--background)] text-sm"><option>CBSE</option><option>ICSE</option><option>IB</option><option>State Board</option></select></div>
+            <div><label class="block text-xs font-semibold mb-1">City *</label><input name="city" required placeholder="Mumbai" class="w-full px-3 py-2 rounded-lg border border-[var(--border)] bg-[var(--background)] text-sm"/></div>
+            <div><label class="block text-xs font-semibold mb-1">Plan</label><select name="plan" class="w-full px-3 py-2 rounded-lg border border-[var(--border)] bg-[var(--background)] text-sm"><option value="trial">Trial (₹0)</option><option value="starter" selected>Starter (₹6,999)</option><option value="growth">Growth (₹14,999)</option><option value="enterprise">Enterprise (₹24,999)</option></select></div>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div><label class="block text-xs font-semibold mb-1">Admin Name *</label><input name="adminName" required placeholder="Dr. Ravi Menon" class="w-full px-3 py-2 rounded-lg border border-[var(--border)] bg-[var(--background)] text-sm"/></div>
+            <div><label class="block text-xs font-semibold mb-1">Admin Email *</label><input name="adminEmail" type="email" required placeholder="admin@nps.edu.in" class="w-full px-3 py-2 rounded-lg border border-[var(--border)] bg-[var(--background)] text-sm"/></div>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div><label class="block text-xs font-semibold mb-1">Temp Password</label><input name="adminPass" value="School@123" class="w-full px-3 py-2 rounded-lg border border-[var(--border)] bg-[var(--background)] text-sm"/></div>
+            <div><label class="block text-xs font-semibold mb-1">Accent Color</label><select name="accentColor" class="w-full px-3 py-2 rounded-lg border border-[var(--border)] bg-[var(--background)] text-sm"><option value="#0F766E">Teal</option><option value="#1D4ED8">Royal Blue</option><option value="#B45309">Amber</option><option value="#BE123C">Crimson</option><option value="#047857">Emerald</option></select></div>
+          </div>
+          <label class="flex items-center gap-2 text-xs text-[var(--muted-foreground)] pt-1">
+            <input type="checkbox" name="seedClasses" checked class="accent-[var(--primary)]" />
+            Auto-create starter classes (Grade 8-A, Grade 9-A, Grade 10-A)
+          </label>
+        </form>
+      `, `
+        <button onclick="closeModal()" class="px-3.5 py-2 rounded-lg border border-[var(--border)] text-xs font-semibold">Cancel</button>
+        <button type="submit" form="onboard-form" class="px-4 py-2 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-semibold">Provision School Tenant</button>
+      `, true);
+    }
+
+    function submitOnboard(e) {
+      e.preventDefault();
+      const f = new FormData(e.target);
+      const code = f.get('code').toString().trim().toUpperCase();
+      if (db.tenants.some((t) => t.code === code)) return toast('Tenant code already exists!', 'error');
+      const email = f.get('adminEmail').toString().trim().toLowerCase();
+      if (db.users.some((u) => u.email.toLowerCase() === email)) return toast('Admin email already exists!', 'error');
+      const plan = f.get('plan').toString();
+      const tid = uid('t');
+      db.tenants.push({
+        id: tid, name: f.get('name').toString().trim(), code, subdomain: code.toLowerCase(),
+        board: f.get('board').toString(), city: f.get('city').toString().trim(), state: 'India',
+        contactEmail: email, academicYear: '2026-27', plan,
+        monthlyFeeInr: PLAN_FEES[plan] ?? 0, status: plan === 'trial' ? 'trial' : 'active',
+        accentColor: f.get('accentColor').toString(),
+      });
+      db.users.push({ id: uid('u'), tenantId: tid, fullName: f.get('adminName').toString().trim(), email, password: f.get('adminPass').toString() || 'School@123', role: 'school_admin' });
+      if (f.get('seedClasses')) {
+        ['Grade 8', 'Grade 9', 'Grade 10'].forEach((name, i) => {
+          db.classes.push({ id: uid('c'), tenantId: tid, name, section: 'A', academicYear: '2026-27', classTeacherId: null, room: `R-10${i+1}`, capacity: 40 });
+        });
+      }
+      saveDB(); closeModal(); render();
+      toast(`Onboarded ${f.get('name')} (${code})!`);
+    }
+
+    function openRLSProof(tenantId) {
+      const t = getTenant(tenantId);
+      const gS = db.students.length, gT = db.teachers.length, gF = db.invoices.length, gE = db.exams.length;
+      const tS = db.students.filter((x) => x.tenantId === tenantId).length;
+      const tT = db.teachers.filter((x) => x.tenantId === tenantId).length;
+      const tF = db.invoices.filter((x) => x.tenantId === tenantId).length;
+      const tE = db.exams.filter((x) => x.tenantId === tenantId).length;
+      openModal(`PostgreSQL RLS Isolation Proof — ${t.name}`, `
+        <div class="mb-4 p-3 rounded-lg bg-[var(--link)]/15 text-[var(--foreground)] text-xs">
+          In the real PostgreSQL 16 backend, both panels execute the <strong>exact same query</strong> (<span class="font-mono">SELECT COUNT(*) FROM &lt;table&gt;</span>) with <strong>no WHERE clause</strong>. <span class="font-mono">FORCE ROW LEVEL SECURITY</span> filters rows automatically inside the database engine.
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4">
+          <div class="border border-[var(--border)] rounded-xl p-4 bg-[var(--background)]">
+            <div class="text-xs font-semibold text-[var(--muted-foreground)] uppercase mb-2">Global (Super Admin Context)</div>
+            <div class="space-y-1.5 text-sm">
+              <div>Students: <strong class="tabular">${gS}</strong></div>
+              <div>Teachers: <strong class="tabular">${gT}</strong></div>
+              <div>Fee Invoices: <strong class="tabular">${gF}</strong></div>
+              <div>Exams: <strong class="tabular">${gE}</strong></div>
+            </div>
+          </div>
+          <div class="border border-[var(--success)] rounded-xl p-4 bg-[var(--success)]/10">
+            <div class="text-xs font-semibold text-[var(--success)] uppercase mb-2">Tenant Scoped (${esc(t.code)})</div>
+            <div class="space-y-1.5 text-sm">
+              <div>Students visible: <strong class="tabular">${tS}</strong></div>
+              <div>Teachers visible: <strong class="tabular">${tT}</strong></div>
+              <div>Fee Invoices visible: <strong class="tabular">${tF}</strong></div>
+              <div>Exams visible: <strong class="tabular">${tE}</strong></div>
+            </div>
+          </div>
+        </div>
+        <pre class="p-3.5 rounded-xl bg-[var(--sidebar)] border border-[var(--border)] text-xs font-mono text-[var(--code-foreground)] overflow-x-auto leading-relaxed">SET LOCAL app.is_super_admin = 'false';
+SET LOCAL app.current_tenant_id = '${esc(t.id)}';
+SELECT COUNT(*) FROM students; -- Returns ${tS} of ${gS} total rows</pre>
+      `, `<button onclick="closeModal()" class="px-4 py-2 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-semibold">Close</button>`, true);
+    }
+
+    // =========================================================================
+    // SCHOOL DASHBOARD
+    // =========================================================================
+    function renderDashboard() {
+      const t = getTenant();
+      const tStudents = db.students.filter((s) => s.tenantId === t.id && s.status === 'active');
+      const tTeachers = db.teachers.filter((x) => x.tenantId === t.id && x.status === 'active');
+      const tClasses = db.classes.filter((c) => c.tenantId === t.id);
+      const tInvoices = db.invoices.filter((i) => i.tenantId === t.id);
+      const tPayments = db.payments.filter((p) => p.tenantId === t.id).slice().sort((a, b) => b.paidAt.localeCompare(a.paidAt));
+      const tExams = db.exams.filter((e) => e.tenantId === t.id).slice().sort((a, b) => b.date.localeCompare(a.date));
+
+      const billed = tInvoices.reduce((a, i) => a + i.amount, 0);
+      const collected = tInvoices.reduce((a, i) => a + i.paidAmount, 0);
+      const pending = billed - collected;
+      const pct = billed > 0 ? Math.round((collected / billed) * 100) : 0;
+
+      // Attendance 7 days
+      const dates = [];
+      for (let d = 6; d >= 0; d--) dates.push(isoDaysAgo(d));
+      const trend = dates.map((dt) => {
+        const rows = db.attendance.filter((a) => a.tenantId === t.id && a.date === dt);
+        return {
+          label: shortDayLabel(dt),
+          present: rows.filter((r) => r.status === 'present').length,
+          late: rows.filter((r) => r.status === 'late').length,
+          absent: rows.filter((r) => r.status === 'absent').length,
+          total: rows.length,
+        };
+      });
+      const latest = trend[trend.length - 1] || { present: 0, late: 0, total: 0 };
+      const attRate = latest.total > 0 ? Math.round(((latest.present + latest.late) / latest.total) * 100) : 0;
+      const maxAtt = Math.max(1, ...trend.map((r) => r.total));
+
+      const attSvg = trend.map((r, i) => {
+        const x = 22 + i * 52;
+        const w = 28;
+        const hp = (r.present / maxAtt) * 125;
+        const hl = (r.late / maxAtt) * 125;
+        const ha = (r.absent / maxAtt) * 125;
+        return `
+          <rect x="${x}" y="${145 - hp}" width="${w}" height="${hp}" fill="var(--chart-1)" rx="2" />
+          <rect x="${x}" y="${145 - hp - hl}" width="${w}" height="${hl}" fill="var(--warning)" rx="2" />
+          <rect x="${x}" y="${145 - hp - hl - ha}" width="${w}" height="${ha}" fill="var(--error)" rx="2" />
+          <text x="${x + w/2}" y="164" text-anchor="middle" font-size="12" fill="var(--muted-foreground)">${esc(r.label.split(' ')[0])}</text>
+        `;
+      }).join('');
+
+      // Fee status breakdown donut
+      const feeCounts = [
+        { label: 'Paid', count: tInvoices.filter((i) => i.status === 'paid').length, color: 'var(--success)' },
+        { label: 'Partial', count: tInvoices.filter((i) => i.status === 'partial').length, color: 'var(--warning)' },
+        { label: 'Pending', count: tInvoices.filter((i) => i.status === 'pending').length, color: 'var(--link)' },
+        { label: 'Overdue', count: tInvoices.filter((i) => i.status === 'overdue').length, color: 'var(--error)' },
+      ].filter((x) => x.count > 0);
+      const totalInv = feeCounts.reduce((a, b) => a + b.count, 0) || 1;
+      let offset = 0;
+      const C = 2 * Math.PI * 52;
+      const donutSlices = feeCounts.map((f) => {
+        const len = (f.count / totalInv) * C;
+        const el = `<circle cx="70" cy="70" r="52" fill="none" stroke="${f.color}" stroke-width="18" stroke-dasharray="${len} ${C}" stroke-dashoffset="${-offset}" transform="rotate(-90 70 70)" />`;
+        offset += len;
+        return el;
+      }).join('');
+
+      return `
+        <div class="space-y-5">
+          <div>
+            <h2 class="text-xl font-bold">${esc(t.name)}</h2>
+            <p class="text-xs sm:text-sm text-[var(--muted-foreground)]">${esc(t.board)} · Academic Year ${esc(t.academicYear)} · ${esc(t.city)}</p>
+          </div>
+
+          <div class="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
+            ${quickBtn('Manage Students', 'users', "navTo('students')")}
+            ${quickBtn('Mark Attendance', 'calendar', "navTo('attendance')")}
+            ${quickBtn('Collect Fees', 'receipt', "navTo('fees')")}
+            ${quickBtn('Enter Exam Marks', 'clipboard', "navTo('exams')")}
+          </div>
+
+          <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+            ${kpiCard('Active Students', tStudents.length, `Across ${tClasses.length} classes`, 'cap')}
+            ${kpiCard('Active Teachers', tTeachers.length, 'Faculty members', 'users')}
+            ${kpiCard('Today Attendance', `${attRate}%`, `${latest.present + latest.late}/${latest.total} present`, 'calendar')}
+            ${kpiCard('Fees Collected', formatINR(collected), `${pct}% of ${formatINR(billed)} billed`, 'receipt')}
+          </div>
+
+          <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+            <div class="lg:col-span-2 bg-[var(--card)] border border-[var(--border)] rounded-xl p-4">
+              <div class="flex items-center justify-between mb-2">
+                <h3 class="font-semibold text-sm">7-Day Attendance Trend</h3>
+                <div class="flex gap-3 text-xs text-[var(--muted-foreground)]">
+                  <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm" style="background:var(--chart-1)"></span>Present</span>
+                  <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm" style="background:var(--warning)"></span>Late</span>
+                  <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm" style="background:var(--error)"></span>Absent</span>
+                </div>
+              </div>
+              <svg viewBox="0 0 390 176" class="w-full h-auto max-h-56">
+                <line x1="12" y1="145" x2="378" y2="145" stroke="var(--border)" />
+                ${attSvg}
+              </svg>
+            </div>
+
+            <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 flex flex-col justify-between">
+              <div class="flex items-center justify-between mb-2">
+                <h3 class="font-semibold text-sm">Fee Status</h3>
+                <span class="text-xs text-[var(--muted-foreground)] tabular">Due: ${formatINR(pending)}</span>
+              </div>
+              ${feeCounts.length ? `
+                <div class="flex flex-col items-center gap-3">
+                  <svg viewBox="0 0 140 140" class="w-36 h-36">
+                    ${donutSlices}
+                    <text x="70" y="68" text-anchor="middle" font-size="18" font-weight="700" fill="var(--foreground)">${pct}%</text>
+                    <text x="70" y="84" text-anchor="middle" font-size="12" fill="var(--muted-foreground)">collected</text>
+                  </svg>
+                  <div class="flex flex-wrap justify-center gap-x-3 gap-y-1 text-xs">
+                    ${feeCounts.map((f) => `<span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full" style="background:${f.color}"></span>${f.label}: <strong>${f.count}</strong></span>`).join('')}
+                  </div>
+                </div>
+              ` : `<div class="py-12 text-center text-xs text-[var(--muted-foreground)]">No invoices yet.</div>`}
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl overflow-hidden">
+              <div class="px-4 py-3 border-b border-[var(--border)] flex justify-between items-center">
+                <h3 class="font-semibold text-sm">Recent Fee Payments</h3>
+                <button onclick="navTo('fees')" class="text-xs text-[var(--link)] font-semibold">View all</button>
+              </div>
+              <table class="w-full text-xs sm:text-sm">
+                <tbody class="divide-y divide-[var(--border)]">
+                  ${tPayments.slice(0, 4).map((p) => {
+                    const st = db.students.find((s) => s.id === p.studentId);
+                    return `<tr>
+                      <td class="px-4 py-2.5"><div class="font-semibold">${esc(st?.fullName || 'Student')}</div><div class="text-xs font-mono text-[var(--muted-foreground)]">${esc(p.receiptNo)} · ${esc(p.paymentMode)}</div></td>
+                      <td class="px-4 py-2.5 text-right tabular font-semibold text-[var(--success)]">${formatINR(p.amount)}</td>
+                    </tr>`;
+                  }).join('') || `<tr><td class="p-6 text-center text-xs text-[var(--muted-foreground)]">No payments yet.</td></tr>`}
+                </tbody>
+              </table>
+            </div>
+            <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl overflow-hidden">
+              <div class="px-4 py-3 border-b border-[var(--border)] flex justify-between items-center">
+                <h3 class="font-semibold text-sm">Recent & Upcoming Exams</h3>
+                <button onclick="navTo('exams')" class="text-xs text-[var(--link)] font-semibold">View all</button>
+              </div>
+              <table class="w-full text-xs sm:text-sm">
+                <tbody class="divide-y divide-[var(--border)]">
+                  ${tExams.slice(0, 4).map((e) => {
+                    const gCount = db.grades.filter((g) => g.examId === e.id).length;
+                    return `<tr>
+                      <td class="px-4 py-2.5"><div class="font-semibold">${esc(e.name)}</div><div class="text-xs text-[var(--muted-foreground)]">${esc(className(e.classId))} · ${gCount} graded</div></td>
+                      <td class="px-4 py-2.5 text-right tabular text-xs text-[var(--muted-foreground)]">${formatDate(e.date)}</td>
+                    </tr>`;
+                  }).join('') || `<tr><td class="p-6 text-center text-xs text-[var(--muted-foreground)]">No exams scheduled.</td></tr>`}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function kpiCard(label, value, sub, ic) {
+      return `
+        <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4">
+          <div class="flex items-center justify-between text-xs text-[var(--muted-foreground)] font-medium mb-1.5">
+            <span>${esc(label)}</span>${icon(ic, 'w-4 h-4')}
+          </div>
+          <div class="text-xl sm:text-2xl font-bold tabular">${esc(value)}</div>
+          ${sub ? `<div class="text-xs text-[var(--muted-foreground)] mt-1">${esc(sub)}</div>` : ''}
+        </div>
+      `;
+    }
+    function quickBtn(label, ic, onclick) {
+      return `<button onclick="${onclick}" class="flex items-center gap-2 px-3 py-2.5 rounded-xl bg-[var(--card)] border border-[var(--border)] hover:border-[var(--primary)] text-xs font-semibold text-left transition">${icon(ic, 'w-4 h-4 text-[var(--primary)]')}<span>${esc(label)}</span></button>`;
+    }
+
+    // =========================================================================
+    // STUDENTS
+    // =========================================================================
+    function renderStudents() {
+      const tid = state.activeTenantId;
+      const classes = db.classes.filter((c) => c.tenantId === tid);
+      const q = state.stSearch.toLowerCase();
+      const rows = db.students.filter((s) => s.tenantId === tid &&
+        (!state.stClass || s.classId === state.stClass) &&
+        (!q || s.fullName.toLowerCase().includes(q) || s.admNo.toLowerCase().includes(q) || s.guardianName.toLowerCase().includes(q))
+      );
+
+      return `
+        <div class="space-y-4">
+          <div class="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h2 class="text-xl font-bold">Students Directory</h2>
+              <p class="text-xs sm:text-sm text-[var(--muted-foreground)]">Admissions, attendance %, fee dues, and full student profiles.</p>
+            </div>
+            <button onclick="openStudentModal()" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] text-xs sm:text-sm font-semibold">${icon('plus', 'w-4 h-4')} Admit Student</button>
+          </div>
+          <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl overflow-hidden">
+            <div class="p-4 border-b border-[var(--border)] flex flex-wrap gap-2 items-center">
+              <div class="relative flex-1 min-w-[200px] max-w-xs">
+                <span class="absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--muted-foreground)]">${icon('search', 'w-3.5 h-3.5')}</span>
+                <input value="${esc(state.stSearch)}" oninput="state.stSearch=this.value;render();" placeholder="Search student or admission no..."
+                  class="w-full pl-8 pr-3 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--background)] text-xs" />
+              </div>
+              <select onchange="state.stClass=this.value;render();" class="px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--background)] text-xs">
+                <option value="">All Classes</option>
+                ${classes.map((c) => `<option value="${c.id}" ${state.stClass===c.id?'selected':''}>${esc(c.name)} - ${esc(c.section)}</option>`).join('')}
+              </select>
+              <span class="text-xs text-[var(--muted-foreground)] ml-auto">${rows.length} students</span>
+            </div>
+            <div class="overflow-x-auto scroll-thin">
+              <table class="w-full text-xs sm:text-sm">
+                <thead class="bg-[var(--background)] border-b border-[var(--border)] text-xs uppercase text-[var(--muted-foreground)]">
+                  <tr>
+                    <th class="text-left px-4 py-2.5 font-semibold">Student</th>
+                    <th class="text-left px-3 py-2.5 font-semibold">Class</th>
+                    <th class="text-left px-3 py-2.5 font-semibold">Guardian</th>
+                    <th class="text-left px-3 py-2.5 font-semibold">Attendance</th>
+                    <th class="text-right px-3 py-2.5 font-semibold">Fee Due</th>
+                    <th class="text-right px-4 py-2.5 font-semibold">Actions</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-[var(--border)]">
+                  ${rows.map((s) => {
+                    const ap = studentAttPct(s.id);
+                    const due = studentDue(s.id);
+                    return `<tr class="hover:bg-[var(--background)]/60">
+                      <td class="px-4 py-3"><div class="font-semibold">${esc(s.fullName)}</div><div class="text-xs font-mono text-[var(--muted-foreground)]">${esc(s.admNo)} · Roll ${s.rollNo ?? '—'}</div></td>
+                      <td class="px-3 py-3">${esc(className(s.classId))}</td>
+                      <td class="px-3 py-3"><div>${esc(s.guardianName)}</div><div class="text-xs text-[var(--muted-foreground)]">${esc(s.guardianPhone)}</div></td>
+                      <td class="px-3 py-3"><div class="flex items-center gap-2 min-w-[96px]"><span class="tabular font-semibold w-9">${ap}%</span><div class="flex-1 h-1.5 rounded-full bg-[var(--secondary)] overflow-hidden"><div class="h-full rounded-full" style="width:${ap}%;background:${ap<75?'var(--error)':'var(--success)'}"></div></div></div></td>
+                      <td class="px-3 py-3 text-right tabular font-semibold ${due>0?'text-[var(--error)]':'text-[var(--success)]'}">${due>0?formatINR(due):'Cleared'}</td>
+                      <td class="px-4 py-3 text-right whitespace-nowrap">
+                        <button onclick="openStudentProfile('${s.id}')" class="p-1.5 rounded hover:bg-[var(--secondary)]" title="Profile">${icon('eye', 'w-4 h-4')}</button>
+                        <button onclick="openStudentModal('${s.id}')" class="p-1.5 rounded hover:bg-[var(--secondary)]" title="Edit">${icon('edit', 'w-4 h-4')}</button>
+                        <button onclick="deleteStudent('${s.id}')" class="p-1.5 rounded text-[var(--error)] hover:bg-[var(--error)]/10" title="Delete">${icon('trash', 'w-4 h-4')}</button>
+                      </td>
+                    </tr>`;
+                  }).join('') || `<tr><td colspan="6" class="p-8 text-center text-xs text-[var(--muted-foreground)]">No students found.</td></tr>`}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function openStudentModal(editId = null) {
+      const s = editId ? db.students.find((x) => x.id === editId) : null;
+      const classes = db.classes.filter((c) => c.tenantId === state.activeTenantId);
+      openModal(s ? `Edit Student — ${s.fullName}` : 'Admit New Student', `
+        <form id="st-form" onsubmit="submitStudent(event, '${editId || ''}')" class="space-y-3">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div><label class="block text-xs font-semibold mb-1">Full Name *</label><input name="fullName" required value="${esc(s?.fullName || '')}" class="w-full px-3 py-2 rounded-lg border border-[var(--border)] bg-[var(--background)] text-sm"/></div>
+            <div><label class="block text-xs font-semibold mb-1">Gender</label><select name="gender" class="w-full px-3 py-2 rounded-lg border border-[var(--border)] bg-[var(--background)] text-sm"><option ${s?.gender==='Male'?'selected':''}>Male</option><option ${s?.gender==='Female'?'selected':''}>Female</option><option ${s?.gender==='Other'?'selected':''}>Other</option></select></div>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div><label class="block text-xs font-semibold mb-1">Class</label><select name="classId" class="w-full px-3 py-2 rounded-lg border border-[var(--border)] bg-[var(--background)] text-sm">${classes.map((c) => `<option value="${c.id}" ${s?.classId===c.id?'selected':''}>${esc(c.name)} - ${esc(c.section)}</option>`).join('')}</select></div>
+            <div><label class="block text-xs font-semibold mb-1">Roll No</label><input name="rollNo" type="number" min="1" value="${esc(s?.rollNo ?? '')}" class="w-full px-3 py-2 rounded-lg border border-[var(--border)] bg-[var(--background)] text-sm"/></div>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div><label class="block text-xs font-semibold mb-1">Guardian Name</label><input name="guardianName" value="${esc(s?.guardianName || '')}" class="w-full px-3 py-2 rounded-lg border border-[var(--border)] bg-[var(--background)] text-sm"/></div>
+            <div><label class="block text-xs font-semibold mb-1">Guardian Phone</label><input name="guardianPhone" value="${esc(s?.guardianPhone || '')}" class="w-full px-3 py-2 rounded-lg border border-[var(--border)] bg-[var(--background)] text-sm"/></div>
+          </div>
+          <div><label class="block text-xs font-semibold mb-1">Address</label><input name="address" value="${esc(s?.address || '')}" class="w-full px-3 py-2 rounded-lg border border-[var(--border)] bg-[var(--background)] text-sm"/></div>
+        </form>
+      `, `
+        <button onclick="closeModal()" class="px-3.5 py-2 rounded-lg border border-[var(--border)] text-xs font-semibold">Cancel</button>
+        <button type="submit" form="st-form" class="px-4 py-2 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-semibold">${s ? 'Save Changes' : 'Admit Student'}</button>
+      `);
+    }
+
+    function submitStudent(e, editId) {
+      e.preventDefault();
+      const f = new FormData(e.target);
+      const payload = {
+        fullName: f.get('fullName').toString().trim(),
+        gender: f.get('gender').toString(),
+        classId: f.get('classId').toString(),
+        rollNo: f.get('rollNo') ? Number(f.get('rollNo')) : null,
+        guardianName: f.get('guardianName').toString().trim(),
+        guardianPhone: f.get('guardianPhone').toString().trim(),
+        address: f.get('address').toString().trim(),
+      };
+      if (editId) {
+        Object.assign(db.students.find((x) => x.id === editId), payload);
+        toast('Student updated');
+      } else {
+        const t = getTenant();
+        const cnt = db.students.filter((x) => x.tenantId === t.id).length + 1;
+        db.students.push({ id: uid('s'), tenantId: t.id, admNo: `${t.code}-2026-${String(cnt).padStart(3, '0')}`, status: 'active', ...payload });
+        toast('Student admitted');
+      }
+      saveDB(); closeModal(); render();
+    }
+
+    function deleteStudent(id) {
+      confirmAction('Remove Student', 'Remove this student record from the school?', () => {
+        db.students = db.students.filter((s) => s.id !== id);
+        saveDB(); render(); toast('Student removed');
+      });
+    }
+
+    function openStudentProfile(id) {
+      const s = db.students.find((x) => x.id === id);
+      const invs = db.invoices.filter((i) => i.studentId === id);
+      const grs = db.grades.filter((g) => g.studentId === id);
+      const att = db.attendance.filter((a) => a.studentId === id).slice(-7).reverse();
+      openModal(`${s.fullName} — Student Profile`, `
+        <div class="space-y-4">
+          <div class="flex flex-wrap justify-between gap-2 pb-3 border-b border-[var(--border)]">
+            <div>
+              <div class="font-mono text-xs text-[var(--muted-foreground)]">${esc(s.admNo)}</div>
+              <div class="text-sm mt-0.5">${esc(className(s.classId))} · Roll ${s.rollNo ?? '—'} · Guardian: <strong>${esc(s.guardianName)}</strong> (${esc(s.guardianPhone)})</div>
+              <div class="text-xs text-[var(--muted-foreground)]">${esc(s.address)}</div>
+            </div>
+            ${statusBadge(s.status)}
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div class="border border-[var(--border)] rounded-xl p-3">
+              <div class="text-xs font-semibold uppercase text-[var(--muted-foreground)] mb-2">Fee Invoices</div>
+              ${invs.map((i) => `<div class="flex justify-between text-xs py-1.5 border-b border-[var(--border)] last:border-0"><span>${esc(i.title)}</span><span class="tabular font-semibold">${formatINR(i.paidAmount)} / ${formatINR(i.amount)}</span></div>`).join('') || '<div class="text-xs text-[var(--muted-foreground)]">No invoices.</div>'}
+            </div>
+            <div class="border border-[var(--border)] rounded-xl p-3">
+              <div class="text-xs font-semibold uppercase text-[var(--muted-foreground)] mb-2">Exam Grades</div>
+              ${grs.map((g) => {
+                const ex = db.exams.find((e) => e.id === g.examId);
+                return `<div class="flex justify-between text-xs py-1.5 border-b border-[var(--border)] last:border-0"><span>${esc(ex?.subject || 'Exam')}</span><span class="tabular font-semibold">${g.marks}/${ex?.maxMarks} (${computeGrade(g.marks, ex?.maxMarks)})</span></div>`;
+              }).join('') || '<div class="text-xs text-[var(--muted-foreground)]">No grades recorded.</div>'}
+            </div>
+          </div>
+          <div>
+            <div class="text-xs font-semibold text-[var(--muted-foreground)] mb-2">Recent Attendance</div>
+            <div class="flex flex-wrap gap-1.5">${att.map((a) => `<span class="text-xs px-2 py-0.5 rounded-full border border-[var(--border)]">${shortDayLabel(a.date)}: <strong>${a.status}</strong></span>`).join('')}</div>
+          </div>
+        </div>
+      `, `<button onclick="closeModal()" class="px-4 py-2 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-semibold">Close</button>`, true);
+    }
+
+    // =========================================================================
+    // TEACHERS & CLASSES
+    // =========================================================================
+    function renderTeachers() {
+      const tid = state.activeTenantId;
+      const q = state.tcSearch.toLowerCase();
+      const teachers = db.teachers.filter((t) => t.tenantId === tid &&
+        (!state.tcDept || t.department === state.tcDept) &&
+        (!q || t.fullName.toLowerCase().includes(q) || t.email.toLowerCase().includes(q) || t.code.toLowerCase().includes(q))
+      );
+      const classes = db.classes.filter((c) => c.tenantId === tid);
+      const depts = [...new Set(db.teachers.filter((t) => t.tenantId === tid).map((t) => t.department).concat(['Mathematics','Science','English','Computer Science','Social Studies','Languages']))];
+
+      return `
+        <div class="space-y-4">
+          <div class="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h2 class="text-xl font-bold">Teachers & Classes</h2>
+              <p class="text-xs sm:text-sm text-[var(--muted-foreground)]">Faculty profiles, salaries, subjects, and class teacher assignments.</p>
+            </div>
+            ${state.tcTab === 'teachers'
+              ? `<button onclick="openTeacherModal()" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] text-xs sm:text-sm font-semibold">${icon('plus','w-4 h-4')} Add Teacher</button>`
+              : `<button onclick="openClassModal()" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] text-xs sm:text-sm font-semibold">${icon('plus','w-4 h-4')} Add Class</button>`}
+          </div>
+
+          <div class="inline-flex p-1 rounded-lg bg-[var(--secondary)] text-xs font-semibold overflow-x-auto whitespace-nowrap">
+            <button onclick="state.tcTab='teachers';render();" class="px-3.5 py-1.5 rounded-md ${state.tcTab==='teachers'?'bg-[var(--card)] shadow-sm':''}">Faculty (${teachers.length})</button>
+            <button onclick="state.tcTab='classes';render();" class="px-3.5 py-1.5 rounded-md ${state.tcTab==='classes'?'bg-[var(--card)] shadow-sm':''}">Classes & Sections (${classes.length})</button>
+          </div>
+
+          ${state.tcTab === 'teachers' ? `
+            <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl overflow-hidden">
+              <div class="p-4 border-b border-[var(--border)] flex flex-wrap gap-2">
+                <input value="${esc(state.tcSearch)}" oninput="state.tcSearch=this.value;render();" placeholder="Search teacher..." class="px-3 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--background)] text-xs flex-1 min-w-[180px] max-w-xs" />
+                <select onchange="state.tcDept=this.value;render();" class="px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--background)] text-xs">
+                  <option value="">All Departments</option>
+                  ${depts.map((d) => `<option ${state.tcDept===d?'selected':''}>${esc(d)}</option>`).join('')}
+                </select>
+              </div>
+              <div class="overflow-x-auto scroll-thin">
+                <table class="w-full text-xs sm:text-sm">
+                  <thead class="bg-[var(--background)] border-b border-[var(--border)] text-xs uppercase text-[var(--muted-foreground)]">
+                    <tr><th class="text-left px-4 py-2.5">Teacher</th><th class="text-left px-3 py-2.5">Department / Subjects</th><th class="text-right px-3 py-2.5">Salary (₹/mo)</th><th class="text-left px-3 py-2.5">Status</th><th class="text-right px-4 py-2.5">Actions</th></tr>
+                  </thead>
+                  <tbody class="divide-y divide-[var(--border)]">
+                    ${teachers.map((t) => `<tr class="hover:bg-[var(--background)]/60">
+                      <td class="px-4 py-3"><div class="font-semibold">${esc(t.fullName)}</div><div class="text-xs text-[var(--muted-foreground)]"><span class="font-mono">${esc(t.code)}</span> · ${esc(t.email)}</div></td>
+                      <td class="px-3 py-3"><div class="font-medium">${esc(t.department)}</div><div class="flex flex-wrap gap-1 mt-1">${(t.subjects||[]).map((sb) => `<span class="px-2 py-0.5 rounded bg-[var(--secondary)] text-xs">${esc(sb)}</span>`).join('')}</div></td>
+                      <td class="px-3 py-3 text-right tabular font-semibold">${formatINR(t.salary)}</td>
+                      <td class="px-3 py-3">${statusBadge(t.status)}</td>
+                      <td class="px-4 py-3 text-right whitespace-nowrap">
+                        <button onclick="openTeacherModal('${t.id}')" class="p-1.5 rounded hover:bg-[var(--secondary)]">${icon('edit','w-4 h-4')}</button>
+                        <button onclick="deleteTeacher('${t.id}')" class="p-1.5 rounded text-[var(--error)] hover:bg-[var(--error)]/10">${icon('trash','w-4 h-4')}</button>
+                      </td>
+                    </tr>`).join('') || `<tr><td colspan="5" class="p-8 text-center text-xs text-[var(--muted-foreground)]">No teachers found.</td></tr>`}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          ` : `
+            <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl overflow-x-auto">
+              <table class="w-full text-xs sm:text-sm">
+                <thead class="bg-[var(--background)] border-b border-[var(--border)] text-xs uppercase text-[var(--muted-foreground)]">
+                  <tr><th class="text-left px-4 py-2.5">Class / Section</th><th class="text-left px-3 py-2.5">Class Teacher</th><th class="text-left px-3 py-2.5">Room</th><th class="text-right px-4 py-2.5">Enrollment</th></tr>
+                </thead>
+                <tbody class="divide-y divide-[var(--border)]">
+                  ${classes.map((c) => {
+                    const ct = db.teachers.find((x) => x.id === c.classTeacherId);
+                    const cnt = db.students.filter((s) => s.classId === c.id && s.status === 'active').length;
+                    return `<tr><td class="px-4 py-3 font-semibold">${esc(c.name)} - ${esc(c.section)}</td><td class="px-3 py-3">${esc(ct?.fullName || 'Unassigned')}</td><td class="px-3 py-3 font-mono">${esc(c.room || '—')}</td><td class="px-4 py-3 text-right tabular"><strong>${cnt}</strong> / ${c.capacity}</td></tr>`;
+                  }).join('')}
+                </tbody>
+              </table>
+            </div>
+          `}
+        </div>
+      `;
+    }
+
+    function openTeacherModal(editId = null) {
+      const t = editId ? db.teachers.find((x) => x.id === editId) : null;
+      openModal(t ? `Edit Teacher — ${t.fullName}` : 'Add New Teacher', `
+        <form id="tc-form" onsubmit="submitTeacher(event,'${editId||''}')" class="space-y-3">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div><label class="block text-xs font-semibold mb-1">Full Name *</label><input name="fullName" required value="${esc(t?.fullName||'')}" class="w-full px-3 py-2 rounded-lg border border-[var(--border)] bg-[var(--background)] text-sm"/></div>
+            <div><label class="block text-xs font-semibold mb-1">Email *</label><input name="email" type="email" required value="${esc(t?.email||'')}" class="w-full px-3 py-2 rounded-lg border border-[var(--border)] bg-[var(--background)] text-sm"/></div>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div><label class="block text-xs font-semibold mb-1">Department *</label><input name="department" required value="${esc(t?.department||'Mathematics')}" class="w-full px-3 py-2 rounded-lg border border-[var(--border)] bg-[var(--background)] text-sm"/></div>
+            <div><label class="block text-xs font-semibold mb-1">Subjects (comma-separated)</label><input name="subjects" value="${esc((t?.subjects||[]).join(', '))}" placeholder="Physics, Chemistry" class="w-full px-3 py-2 rounded-lg border border-[var(--border)] bg-[var(--background)] text-sm"/></div>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div><label class="block text-xs font-semibold mb-1">Qualification</label><input name="qualification" value="${esc(t?.qualification||'')}" class="w-full px-3 py-2 rounded-lg border border-[var(--border)] bg-[var(--background)] text-sm"/></div>
+            <div><label class="block text-xs font-semibold mb-1">Salary (₹/mo)</label><input name="salary" type="number" min="0" value="${esc(t?.salary||50000)}" class="w-full px-3 py-2 rounded-lg border border-[var(--border)] bg-[var(--background)] text-sm"/></div>
+            <div><label class="block text-xs font-semibold mb-1">Status</label><select name="status" class="w-full px-3 py-2 rounded-lg border border-[var(--border)] bg-[var(--background)] text-sm"><option value="active" ${t?.status==='active'?'selected':''}>Active</option><option value="on_leave" ${t?.status==='on_leave'?'selected':''}>On Leave</option></select></div>
+          </div>
+        </form>
+      `, `
+        <button onclick="closeModal()" class="px-3.5 py-2 rounded-lg border border-[var(--border)] text-xs font-semibold">Cancel</button>
+        <button type="submit" form="tc-form" class="px-4 py-2 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-semibold">${t?'Save Changes':'Add Teacher'}</button>
+      `);
+    }
+
+    function submitTeacher(e, editId) {
+      e.preventDefault();
+      const f = new FormData(e.target);
+      const payload = {
+        fullName: f.get('fullName').toString().trim(),
+        email: f.get('email').toString().trim(),
+        department: f.get('department').toString().trim(),
+        subjects: f.get('subjects').toString().split(',').map((s) => s.trim()).filter(Boolean),
+        qualification: f.get('qualification').toString().trim(),
+        salary: Number(f.get('salary') || 0),
+        status: f.get('status').toString(),
+      };
+      if (editId) { Object.assign(db.teachers.find((x) => x.id === editId), payload); toast('Teacher updated'); }
+      else {
+        const tn = getTenant();
+        const cnt = db.teachers.filter((x) => x.tenantId === tn.id).length + 1;
+        db.teachers.push({ id: uid('tc'), tenantId: tn.id, code: `${tn.code}-T${String(cnt).padStart(3,'0')}`, phone: '', joiningDate: isoDaysAgo(0), ...payload });
+        toast('Teacher added');
+      }
+      saveDB(); closeModal(); render();
+    }
+
+    function deleteTeacher(id) {
+      confirmAction('Remove Teacher', 'Remove this teacher from the school faculty?', () => {
+        db.teachers = db.teachers.filter((x) => x.id !== id);
+        saveDB(); render(); toast('Teacher removed');
+      });
+    }
+
+    function openClassModal() {
+      const teachers = db.teachers.filter((t) => t.tenantId === state.activeTenantId);
+      openModal('Add Class / Section', `
+        <form id="cl-form" onsubmit="submitClass(event)" class="space-y-3">
+          <div class="grid grid-cols-2 gap-3">
+            <div><label class="block text-xs font-semibold mb-1">Class Name *</label><input name="name" required placeholder="Grade 7" class="w-full px-3 py-2 rounded-lg border border-[var(--border)] bg-[var(--background)] text-sm"/></div>
+            <div><label class="block text-xs font-semibold mb-1">Section *</label><input name="section" required value="A" class="w-full px-3 py-2 rounded-lg border border-[var(--border)] bg-[var(--background)] text-sm uppercase"/></div>
+          </div>
+          <div class="grid grid-cols-2 gap-3">
+            <div><label class="block text-xs font-semibold mb-1">Room</label><input name="room" placeholder="B-102" class="w-full px-3 py-2 rounded-lg border border-[var(--border)] bg-[var(--background)] text-sm"/></div>
+            <div><label class="block text-xs font-semibold mb-1">Capacity</label><input name="capacity" type="number" value="40" class="w-full px-3 py-2 rounded-lg border border-[var(--border)] bg-[var(--background)] text-sm"/></div>
+          </div>
+          <div><label class="block text-xs font-semibold mb-1">Class Teacher</label><select name="classTeacherId" class="w-full px-3 py-2 rounded-lg border border-[var(--border)] bg-[var(--background)] text-sm"><option value="">Unassigned</option>${teachers.map((t) => `<option value="${t.id}">${esc(t.fullName)}</option>`).join('')}</select></div>
+        </form>
+      `, `
+        <button onclick="closeModal()" class="px-3.5 py-2 rounded-lg border border-[var(--border)] text-xs font-semibold">Cancel</button>
+        <button type="submit" form="cl-form" class="px-4 py-2 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-semibold">Create Class</button>
+      `);
+    }
+    function submitClass(e) {
+      e.preventDefault();
+      const f = new FormData(e.target);
+      db.classes.push({ id: uid('c'), tenantId: state.activeTenantId, name: f.get('name').toString().trim(), section: f.get('section').toString().trim().toUpperCase(), academicYear: '2026-27', room: f.get('room').toString().trim(), capacity: Number(f.get('capacity') || 40), classTeacherId: f.get('classTeacherId') || null });
+      saveDB(); closeModal(); render(); toast('Class created');
+    }
+
+    // =========================================================================
+    // ATTENDANCE
+    // =========================================================================
+    function renderAttendance() {
+      const tid = state.activeTenantId;
+      const classes = db.classes.filter((c) => c.tenantId === tid);
+      if (!state.attClass && classes[0]) state.attClass = classes[0].id;
+      const classStudents = db.students.filter((s) => s.tenantId === tid && s.classId === state.attClass && s.status === 'active');
+
+      const sheet = classStudents.map((s) => {
+        const rec = db.attendance.find((a) => a.studentId === s.id && a.date === state.attDate);
+        return { s, status: rec?.status || 'present', remarks: rec?.remarks || '' };
+      });
+      const pCnt = sheet.filter((r) => r.status === 'present').length;
+      const lCnt = sheet.filter((r) => r.status === 'late').length;
+      const aCnt = sheet.filter((r) => r.status === 'absent').length;
+      const rate = sheet.length ? Math.round(((pCnt + lCnt) / sheet.length) * 100) : 0;
+
+      const summary = db.students.filter((s) => s.tenantId === tid && (!state.attClass || s.classId === state.attClass));
+
+      return `
+        <div class="space-y-4">
+          <div class="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h2 class="text-xl font-bold">Attendance Tracker</h2>
+              <p class="text-xs sm:text-sm text-[var(--muted-foreground)]">Mark daily roll call and monitor student attendance percentages.</p>
+            </div>
+            ${state.attTab === 'mark' ? `
+              <button onclick="markAllPresent()" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-[var(--border)] bg-[var(--card)] text-xs sm:text-sm font-semibold">${icon('check','w-4 h-4')} Mark All Present</button>
+            ` : ''}
+          </div>
+          <div class="inline-flex p-1 rounded-lg bg-[var(--secondary)] text-xs font-semibold">
+            <button onclick="state.attTab='mark';render();" class="px-3.5 py-1.5 rounded-md ${state.attTab==='mark'?'bg-[var(--card)] shadow-sm':''}">Daily Roll Call</button>
+            <button onclick="state.attTab='summary';render();" class="px-3.5 py-1.5 rounded-md ${state.attTab==='summary'?'bg-[var(--card)] shadow-sm':''}">Summary</button>
+          </div>
+
+          ${state.attTab === 'mark' ? `
+            <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+              ${kpiCard('Total', sheet.length, '', 'users')}
+              ${kpiCard('Present', pCnt, `${rate}% attendance`, 'check')}
+              ${kpiCard('Late', lCnt, '', 'calendar')}
+              ${kpiCard('Absent', aCnt, '', 'x')}
+            </div>
+            <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl overflow-hidden">
+              <div class="p-4 border-b border-[var(--border)] flex flex-wrap gap-2 items-center">
+                <select onchange="state.attClass=this.value;render();" class="px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--background)] text-xs">
+                  ${classes.map((c) => `<option value="${c.id}" ${state.attClass===c.id?'selected':''}>${esc(c.name)} - ${esc(c.section)}</option>`).join('')}
+                </select>
+                <input type="date" value="${state.attDate}" onchange="state.attDate=this.value;render();" class="px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--background)] text-xs" />
+                <span class="text-xs text-[var(--muted-foreground)] ml-auto">Auto-saved to browser state</span>
+              </div>
+              <div class="overflow-x-auto scroll-thin">
+                <table class="w-full text-xs sm:text-sm">
+                  <thead class="bg-[var(--background)] border-b border-[var(--border)] text-xs uppercase text-[var(--muted-foreground)]">
+                    <tr><th class="text-left px-4 py-2.5">Student</th><th class="text-left px-3 py-2.5">Status</th><th class="text-left px-4 py-2.5">Remark</th></tr>
+                  </thead>
+                  <tbody class="divide-y divide-[var(--border)]">
+                    ${sheet.map((r) => `<tr>
+                      <td class="px-4 py-3"><div class="font-semibold">${esc(r.s.fullName)}</div><div class="text-xs font-mono text-[var(--muted-foreground)]">Roll ${r.s.rollNo??'—'} · ${esc(r.s.admNo)}</div></td>
+                      <td class="px-3 py-3">
+                        <div class="inline-flex rounded-lg border border-[var(--border)] overflow-hidden">
+                          ${['present','absent','late','excused'].map((st) => {
+                            const active = r.status === st;
+                            const bg = st==='present'?'var(--success)':st==='absent'?'var(--error)':st==='late'?'var(--warning)':'var(--link)';
+                            return `<button onclick="setAtt('${r.s.id}','${st}')" class="px-2.5 py-1 text-xs font-semibold border-r border-[var(--border)] last:border-0" style="${active?`background:${bg};color:#fff;`:''}">${st[0].toUpperCase()+st.slice(1)}</button>`;
+                          }).join('')}
+                        </div>
+                      </td>
+                      <td class="px-4 py-3"><input value="${esc(r.remarks)}" onchange="setAttRemark('${r.s.id}', this.value)" placeholder="Optional note..." class="w-full max-w-[200px] px-2.5 py-1 rounded border border-[var(--border)] bg-[var(--background)] text-xs"/></td>
+                    </tr>`).join('') || `<tr><td colspan="3" class="p-8 text-center text-xs text-[var(--muted-foreground)]">No students in this class.</td></tr>`}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          ` : `
+            <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl overflow-x-auto">
+              <table class="w-full text-xs sm:text-sm">
+                <thead class="bg-[var(--background)] border-b border-[var(--border)] text-xs uppercase text-[var(--muted-foreground)]">
+                  <tr><th class="text-left px-4 py-2.5">Student</th><th class="text-left px-3 py-2.5">Class</th><th class="text-left px-4 py-2.5">Attendance %</th></tr>
+                </thead>
+                <tbody class="divide-y divide-[var(--border)]">
+                  ${summary.map((s) => {
+                    const ap = studentAttPct(s.id);
+                    return `<tr><td class="px-4 py-3 font-semibold">${esc(s.fullName)}</td><td class="px-3 py-3">${esc(className(s.classId))}</td><td class="px-4 py-3"><div class="flex items-center gap-2 max-w-[200px]"><strong class="tabular w-10">${ap}%</strong><div class="flex-1 h-2 rounded-full bg-[var(--secondary)] overflow-hidden"><div class="h-full rounded-full" style="width:${ap}%;background:${ap<75?'var(--error)':'var(--success)'}"></div></div></div></td></tr>`;
+                  }).join('')}
+                </tbody>
+              </table>
+            </div>
+          `}
+        </div>
+      `;
+    }
+    function setAtt(studentId, status) {
+      let rec = db.attendance.find((a) => a.studentId === studentId && a.date === state.attDate);
+      if (rec) rec.status = status;
+      else {
+        const s = db.students.find((x) => x.id === studentId);
+        db.attendance.push({ tenantId: s.tenantId, studentId, classId: s.classId, date: state.attDate, status, remarks: '' });
+      }
+      saveDB(); render();
+    }
+    function setAttRemark(studentId, remarks) {
+      let rec = db.attendance.find((a) => a.studentId === studentId && a.date === state.attDate);
+      if (rec) rec.remarks = remarks;
+      saveDB();
+    }
+    function markAllPresent() {
+      db.students.filter((s) => s.tenantId === state.activeTenantId && s.classId === state.attClass && s.status === 'active').forEach((s) => {
+        let rec = db.attendance.find((a) => a.studentId === s.id && a.date === state.attDate);
+        if (rec) rec.status = 'present';
+        else db.attendance.push({ tenantId: s.tenantId, studentId: s.id, classId: s.classId, date: state.attDate, status: 'present', remarks: '' });
+      });
+      saveDB(); render(); toast('Marked entire class Present');
+    }
+
+    // =========================================================================
+    // FEES & RECEIPTS
+    // =========================================================================
+    function renderFees() {
+      const tid = state.activeTenantId;
+      const allInv = db.invoices.filter((i) => i.tenantId === tid);
+      const billed = allInv.reduce((a, i) => a + i.amount, 0);
+      const collected = allInv.reduce((a, i) => a + i.paidAmount, 0);
+      const pending = billed - collected;
+      const overdue = allInv.filter((i) => i.status === 'overdue').length;
+      const q = state.feeSearch.toLowerCase();
+      const invs = allInv.filter((i) => {
+        const st = db.students.find((s) => s.id === i.studentId);
+        return (!state.feeStatus || i.status === state.feeStatus) && (!q || i.invoiceNo.toLowerCase().includes(q) || (st?.fullName || '').toLowerCase().includes(q));
+      });
+      const pays = db.payments.filter((p) => p.tenantId === tid).slice().sort((a, b) => b.paidAt.localeCompare(a.paidAt));
+
+      return `
+        <div class="space-y-4">
+          <div class="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h2 class="text-xl font-bold">Fees & Receipts</h2>
+              <p class="text-xs sm:text-sm text-[var(--muted-foreground)]">Bulk class invoicing, fee collection (INR), and printable receipts.</p>
+            </div>
+            <button onclick="openInvoiceModal()" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] text-xs sm:text-sm font-semibold">${icon('plus','w-4 h-4')} Generate Invoices</button>
+          </div>
+          <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            ${kpiCard('Total Billed', formatINR(billed), '', 'receipt')}
+            ${kpiCard('Collected', formatINR(collected), '', 'check')}
+            ${kpiCard('Pending Balance', formatINR(pending), '', 'building')}
+            ${kpiCard('Overdue Invoices', overdue, '', 'calendar')}
+          </div>
+          <div class="inline-flex p-1 rounded-lg bg-[var(--secondary)] text-xs font-semibold">
+            <button onclick="state.feeTab='invoices';render();" class="px-3.5 py-1.5 rounded-md ${state.feeTab==='invoices'?'bg-[var(--card)] shadow-sm':''}">Invoices (${invs.length})</button>
+            <button onclick="state.feeTab='payments';render();" class="px-3.5 py-1.5 rounded-md ${state.feeTab==='payments'?'bg-[var(--card)] shadow-sm':''}">Receipts (${pays.length})</button>
+          </div>
+
+          ${state.feeTab === 'invoices' ? `
+            <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl overflow-hidden">
+              <div class="p-4 border-b border-[var(--border)] flex flex-wrap gap-2">
+                <input value="${esc(state.feeSearch)}" oninput="state.feeSearch=this.value;render();" placeholder="Search student or invoice..." class="px-3 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--background)] text-xs flex-1 min-w-[180px] max-w-xs" />
+                <select onchange="state.feeStatus=this.value;render();" class="px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--background)] text-xs">
+                  <option value="">All Status</option>
+                  ${['overdue','pending','partial','paid'].map((s) => `<option value="${s}" ${state.feeStatus===s?'selected':''}>${s[0].toUpperCase()+s.slice(1)}</option>`).join('')}
+                </select>
+              </div>
+              <div class="overflow-x-auto scroll-thin">
+                <table class="w-full text-xs sm:text-sm">
+                  <thead class="bg-[var(--background)] border-b border-[var(--border)] text-xs uppercase text-[var(--muted-foreground)]">
+                    <tr><th class="text-left px-4 py-2.5">Invoice</th><th class="text-left px-3 py-2.5">Student</th><th class="text-right px-3 py-2.5">Amount</th><th class="text-right px-3 py-2.5">Balance</th><th class="text-left px-3 py-2.5">Status</th><th class="text-right px-4 py-2.5">Action</th></tr>
+                  </thead>
+                  <tbody class="divide-y divide-[var(--border)]">
+                    ${invs.map((i) => {
+                      const st = db.students.find((s) => s.id === i.studentId);
+                      const bal = i.amount - i.paidAmount;
+                      return `<tr class="hover:bg-[var(--background)]/60">
+                        <td class="px-4 py-3"><div class="font-semibold">${esc(i.title)}</div><div class="text-xs font-mono text-[var(--muted-foreground)]">${esc(i.invoiceNo)} · Due ${formatDate(i.dueDate)}</div></td>
+                        <td class="px-3 py-3"><div>${esc(st?.fullName||'—')}</div><div class="text-xs text-[var(--muted-foreground)]">${esc(className(st?.classId))}</div></td>
+                        <td class="px-3 py-3 text-right tabular">${formatINR(i.amount)}</td>
+                        <td class="px-3 py-3 text-right tabular font-semibold ${bal>0?'text-[var(--error)]':'text-[var(--success)]'}">${formatINR(bal)}</td>
+                        <td class="px-3 py-3">${statusBadge(i.status)}</td>
+                        <td class="px-4 py-3 text-right">${bal>0?`<button onclick="openPayModal('${i.id}')" class="px-2.5 py-1 rounded-md bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-semibold">Collect</button>`:`<span class="text-xs text-[var(--muted-foreground)]">Settled</span>`}</td>
+                      </tr>`;
+                    }).join('')}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          ` : `
+            <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl overflow-x-auto">
+              <table class="w-full text-xs sm:text-sm">
+                <thead class="bg-[var(--background)] border-b border-[var(--border)] text-xs uppercase text-[var(--muted-foreground)]">
+                  <tr><th class="text-left px-4 py-2.5">Receipt</th><th class="text-left px-3 py-2.5">Student</th><th class="text-left px-3 py-2.5">Mode</th><th class="text-right px-3 py-2.5">Amount</th><th class="text-right px-4 py-2.5">Print</th></tr>
+                </thead>
+                <tbody class="divide-y divide-[var(--border)]">
+                  ${pays.map((p) => {
+                    const st = db.students.find((s) => s.id === p.studentId);
+                    return `<tr><td class="px-4 py-3 font-mono text-xs">${esc(p.receiptNo)}</td><td class="px-3 py-3 font-semibold">${esc(st?.fullName||'—')}</td><td class="px-3 py-3">${esc(p.paymentMode)} <span class="text-xs font-mono text-[var(--muted-foreground)]">${esc(p.referenceNo)}</span></td><td class="px-3 py-3 text-right tabular font-semibold">${formatINR(p.amount)}</td><td class="px-4 py-3 text-right"><button onclick="openReceipt('${p.id}')" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-[var(--border)] text-xs font-semibold">${icon('print','w-3.5 h-3.5')} Receipt</button></td></tr>`;
+                  }).join('')}
+                </tbody>
+              </table>
+            </div>
+          `}
+        </div>
+      `;
+    }
+
+    function openInvoiceModal() {
+      const classes = db.classes.filter((c) => c.tenantId === state.activeTenantId);
+      openModal('Generate Class-Wide Fee Invoices', `
+        <form id="inv-form" onsubmit="submitInvoice(event)" class="space-y-3">
+          <div><label class="block text-xs font-semibold mb-1">Target Class *</label><select name="classId" class="w-full px-3 py-2 rounded-lg border border-[var(--border)] bg-[var(--background)] text-sm">${classes.map((c) => `<option value="${c.id}">${esc(c.name)} - ${esc(c.section)}</option>`).join('')}</select></div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div><label class="block text-xs font-semibold mb-1">Fee Title *</label><input name="title" required value="Term 3 Tuition Fee" class="w-full px-3 py-2 rounded-lg border border-[var(--border)] bg-[var(--background)] text-sm"/></div>
+            <div><label class="block text-xs font-semibold mb-1">Category</label><select name="category" class="w-full px-3 py-2 rounded-lg border border-[var(--border)] bg-[var(--background)] text-sm"><option>Tuition</option><option>Transport</option><option>Exam Fee</option><option>Lab & Library</option></select></div>
+          </div>
+          <div class="grid grid-cols-2 gap-3">
+            <div><label class="block text-xs font-semibold mb-1">Amount (₹) *</label><input name="amount" type="number" required value="18500" class="w-full px-3 py-2 rounded-lg border border-[var(--border)] bg-[var(--background)] text-sm"/></div>
+            <div><label class="block text-xs font-semibold mb-1">Due Date *</label><input name="dueDate" type="date" required value="${isoDaysAhead(21)}" class="w-full px-3 py-2 rounded-lg border border-[var(--border)] bg-[var(--background)] text-sm"/></div>
+          </div>
+        </form>
+      `, `
+        <button onclick="closeModal()" class="px-3.5 py-2 rounded-lg border border-[var(--border)] text-xs font-semibold">Cancel</button>
+        <button type="submit" form="inv-form" class="px-4 py-2 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-semibold">Generate Invoices</button>
+      `);
+    }
+    function submitInvoice(e) {
+      e.preventDefault();
+      const f = new FormData(e.target);
+      const t = getTenant();
+      const targets = db.students.filter((s) => s.tenantId === t.id && s.classId === f.get('classId') && s.status === 'active');
+      if (!targets.length) return toast('No active students in selected class', 'error');
+      const amt = Number(f.get('amount'));
+      const due = f.get('dueDate').toString();
+      targets.forEach((s, idx) => {
+        db.invoices.push({ id: uid('inv'), tenantId: t.id, invoiceNo: `INV-${t.code}-${Date.now().toString().slice(-4)}${idx+1}`, studentId: s.id, title: f.get('title').toString(), category: f.get('category').toString(), amount: amt, paidAmount: 0, dueDate: due, status: computeInvoiceStatus(amt, 0, due), term: 'Term 3' });
+      });
+      saveDB(); closeModal(); render(); toast(`Generated ${targets.length} fee invoice(s)!`);
+    }
+
+    function openPayModal(invId) {
+      const inv = db.invoices.find((i) => i.id === invId);
+      const st = db.students.find((s) => s.id === inv.studentId);
+      const bal = inv.amount - inv.paidAmount;
+      openModal(`Collect Fee — ${st.fullName}`, `
+        <div class="mb-3 p-3 rounded-lg bg-[var(--link)]/15 text-xs">Invoice <span class="font-mono">${esc(inv.invoiceNo)}</span> · Remaining balance: <strong class="tabular">${formatINR(bal)}</strong></div>
+        <form id="pay-form" onsubmit="submitPayment(event,'${invId}')" class="space-y-3">
+          <div class="grid grid-cols-2 gap-3">
+            <div><label class="block text-xs font-semibold mb-1">Amount (₹) *</label><input name="amount" type="number" min="1" max="${bal}" required value="${bal}" class="w-full px-3 py-2 rounded-lg border border-[var(--border)] bg-[var(--background)] text-sm"/></div>
+            <div><label class="block text-xs font-semibold mb-1">Payment Mode</label><select name="mode" class="w-full px-3 py-2 rounded-lg border border-[var(--border)] bg-[var(--background)] text-sm"><option>UPI</option><option>Bank Transfer</option><option>Cash</option><option>Card</option><option>Cheque</option></select></div>
+          </div>
+          <div><label class="block text-xs font-semibold mb-1">Reference No</label><input name="ref" placeholder="e.g. UPI8899001122" class="w-full px-3 py-2 rounded-lg border border-[var(--border)] bg-[var(--background)] text-sm font-mono"/></div>
+        </form>
+      `, `
+        <button onclick="closeModal()" class="px-3.5 py-2 rounded-lg border border-[var(--border)] text-xs font-semibold">Cancel</button>
+        <button type="submit" form="pay-form" class="px-4 py-2 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-semibold">Record Payment</button>
+      `);
+    }
+    function submitPayment(e, invId) {
+      e.preventDefault();
+      const f = new FormData(e.target);
+      const inv = db.invoices.find((i) => i.id === invId);
+      const amt = Number(f.get('amount'));
+      const t = getTenant();
+      inv.paidAmount += amt;
+      inv.status = computeInvoiceStatus(inv.amount, inv.paidAmount, inv.dueDate);
+      const pid = uid('pay');
+      db.payments.push({ id: pid, tenantId: t.id, receiptNo: `RCP-${t.code}-${Date.now().toString().slice(-5)}`, invoiceId: invId, studentId: inv.studentId, amount: amt, paymentMode: f.get('mode').toString(), referenceNo: f.get('ref').toString() || `TXN${Date.now().toString().slice(-6)}`, paidAt: isoDaysAgo(0) });
+      saveDB(); render(); openReceipt(pid);
+      toast('Payment recorded!');
+    }
+    function openReceipt(payId) {
+      const p = db.payments.find((x) => x.id === payId);
+      const inv = db.invoices.find((i) => i.id === p.invoiceId);
+      const st = db.students.find((s) => s.id === p.studentId);
+      const t = getTenant();
+      openModal('Fee Payment Receipt', `
+        <div class="border border-[var(--border)] rounded-xl p-6 bg-[var(--background)]">
+          <div class="flex justify-between items-start border-b-2 border-[var(--foreground)] pb-3 mb-4">
+            <div><div class="font-bold text-lg">${esc(t.name)}</div><div class="text-xs text-[var(--muted-foreground)]">${esc(t.board)} · ${esc(t.city)}</div></div>
+            <div class="text-right"><div class="text-xs font-bold text-[var(--primary)] tracking-wider">FEE RECEIPT</div><div class="font-mono text-xs">${esc(p.receiptNo)}</div></div>
+          </div>
+          <div class="grid grid-cols-2 gap-3 text-xs sm:text-sm mb-5">
+            <div><div class="text-xs text-[var(--muted-foreground)]">Student</div><div class="font-semibold">${esc(st?.fullName)}</div></div>
+            <div><div class="text-xs text-[var(--muted-foreground)]">Admission No</div><div class="font-mono">${esc(st?.admNo)}</div></div>
+            <div><div class="text-xs text-[var(--muted-foreground)]">Invoice</div><div>${esc(inv?.title)}</div></div>
+            <div><div class="text-xs text-[var(--muted-foreground)]">Date Paid</div><div>${formatDate(p.paidAt)}</div></div>
+            <div><div class="text-xs text-[var(--muted-foreground)]">Payment Mode</div><div>${esc(p.paymentMode)}</div></div>
+            <div><div class="text-xs text-[var(--muted-foreground)]">Reference</div><div class="font-mono">${esc(p.referenceNo)}</div></div>
+          </div>
+          <div class="flex justify-between items-center pt-3 border-t border-[var(--border)]">
+            <span class="font-semibold">Amount Paid</span>
+            <span class="text-2xl font-bold tabular text-[var(--success)]">${formatINR(p.amount)}</span>
+          </div>
+        </div>
+      `, `
+        <button onclick="closeModal()" class="px-3.5 py-2 rounded-lg border border-[var(--border)] text-xs font-semibold">Close</button>
+        <button onclick="window.print()" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-semibold">${icon('print','w-4 h-4')} Print</button>
+      `);
+    }
+
+    // =========================================================================
+    // EXAMS & GRADES
+    // =========================================================================
+    function renderExams() {
+      const tid = state.activeTenantId;
+      const exams = db.exams.filter((e) => e.tenantId === tid);
+      const students = db.students.filter((s) => s.tenantId === tid);
+      if (!state.reportStudentId && students[0]) state.reportStudentId = students[0].id;
+
+      return `
+        <div class="space-y-4">
+          <div class="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h2 class="text-xl font-bold">Exams & Grades</h2>
+              <p class="text-xs sm:text-sm text-[var(--muted-foreground)]">Schedule exams, record marks with CBSE grading (A1–E), and print report cards.</p>
+            </div>
+            <div class="flex flex-wrap gap-2 items-center">
+              <select onchange="state.reportStudentId=this.value;" class="px-2.5 py-2 rounded-lg border border-[var(--border)] bg-[var(--card)] text-xs">
+                ${students.map((s) => `<option value="${s.id}" ${state.reportStudentId===s.id?'selected':''}>${esc(s.fullName)} (${esc(s.admNo)})</option>`).join('')}
+              </select>
+              <button onclick="openReportCard()" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-[var(--border)] bg-[var(--card)] text-xs font-semibold">${icon('file','w-4 h-4')} Report Card</button>
+              <button onclick="openExamModal()" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-semibold">${icon('plus','w-4 h-4')} Schedule Exam</button>
+            </div>
+          </div>
+
+          <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl overflow-x-auto scroll-thin">
+            <table class="w-full text-xs sm:text-sm">
+              <thead class="bg-[var(--background)] border-b border-[var(--border)] text-xs uppercase text-[var(--muted-foreground)]">
+                <tr><th class="text-left px-4 py-2.5">Exam</th><th class="text-left px-3 py-2.5">Class</th><th class="text-left px-3 py-2.5">Date</th><th class="text-right px-3 py-2.5">Max / Pass</th><th class="text-left px-3 py-2.5">Avg Score</th><th class="text-right px-4 py-2.5">Action</th></tr>
+              </thead>
+              <tbody class="divide-y divide-[var(--border)]">
+                ${exams.map((e) => {
+                  const gs = db.grades.filter((g) => g.examId === e.id);
+                  const avg = gs.length ? (gs.reduce((a, b) => a + b.marks, 0) / gs.length).toFixed(1) : null;
+                  return `<tr class="hover:bg-[var(--background)]/60">
+                    <td class="px-4 py-3"><div class="font-semibold">${esc(e.name)}</div><div class="text-xs text-[var(--muted-foreground)]">${esc(e.subject)} · ${esc(e.term)}</div></td>
+                    <td class="px-3 py-3">${esc(className(e.classId))}</td>
+                    <td class="px-3 py-3 tabular">${formatDate(e.date)}</td>
+                    <td class="px-3 py-3 text-right tabular">${e.maxMarks} / ${e.passingMarks}</td>
+                    <td class="px-3 py-3">${avg !== null ? `<span class="px-2 py-0.5 rounded-full bg-[var(--link)]/15 text-[var(--link)] text-xs font-semibold tabular">${avg} / ${e.maxMarks}</span>` : `<span class="text-xs text-[var(--muted-foreground)]">Pending</span>`}</td>
+                    <td class="px-4 py-3 text-right"><button onclick="openMarksModal('${e.id}')" class="px-2.5 py-1 rounded-md bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-semibold">Enter Marks</button></td>
+                  </tr>`;
+                }).join('') || `<tr><td colspan="6" class="p-8 text-center text-xs text-[var(--muted-foreground)]">No exams scheduled yet.</td></tr>`}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      `;
+    }
+
+    function openExamModal() {
+      const classes = db.classes.filter((c) => c.tenantId === state.activeTenantId);
+      openModal('Schedule New Exam', `
+        <form id="ex-form" onsubmit="submitExam(event)" class="space-y-3">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div><label class="block text-xs font-semibold mb-1">Exam Title *</label><input name="name" required placeholder="Unit Test 3 — Physics" class="w-full px-3 py-2 rounded-lg border border-[var(--border)] bg-[var(--background)] text-sm"/></div>
+            <div><label class="block text-xs font-semibold mb-1">Subject *</label><input name="subject" required value="Mathematics" class="w-full px-3 py-2 rounded-lg border border-[var(--border)] bg-[var(--background)] text-sm"/></div>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div><label class="block text-xs font-semibold mb-1">Class</label><select name="classId" class="w-full px-3 py-2 rounded-lg border border-[var(--border)] bg-[var(--background)] text-sm">${classes.map((c) => `<option value="${c.id}">${esc(c.name)} - ${esc(c.section)}</option>`).join('')}</select></div>
+            <div><label class="block text-xs font-semibold mb-1">Date *</label><input name="date" type="date" required value="${isoDaysAhead(7)}" class="w-full px-3 py-2 rounded-lg border border-[var(--border)] bg-[var(--background)] text-sm"/></div>
+            <div><label class="block text-xs font-semibold mb-1">Max Marks</label><input name="maxMarks" type="number" value="100" class="w-full px-3 py-2 rounded-lg border border-[var(--border)] bg-[var(--background)] text-sm"/></div>
+          </div>
+        </form>
+      `, `
+        <button onclick="closeModal()" class="px-3.5 py-2 rounded-lg border border-[var(--border)] text-xs font-semibold">Cancel</button>
+        <button type="submit" form="ex-form" class="px-4 py-2 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-semibold">Schedule Exam</button>
+      `);
+    }
+    function submitExam(e) {
+      e.preventDefault();
+      const f = new FormData(e.target);
+      const max = Number(f.get('maxMarks') || 100);
+      db.exams.push({ id: uid('ex'), tenantId: state.activeTenantId, name: f.get('name').toString().trim(), term: 'Term 2 (2026-27)', classId: f.get('classId').toString(), subject: f.get('subject').toString().trim(), date: f.get('date').toString(), maxMarks: max, passingMarks: Math.round(max * 0.35) });
+      saveDB(); closeModal(); render(); toast('Exam scheduled');
+    }
+
+    function openMarksModal(examId) {
+      const ex = db.exams.find((e) => e.id === examId);
+      const sts = db.students.filter((s) => s.tenantId === ex.tenantId && s.classId === ex.classId && s.status === 'active');
+      openModal(`Marks Entry — ${ex.name}`, `
+        <form id="mk-form" onsubmit="submitMarks(event,'${examId}')">
+          <div class="text-xs text-[var(--muted-foreground)] mb-3">Class: <strong>${esc(className(ex.classId))}</strong> · Max Marks: <strong>${ex.maxMarks}</strong> · Pass: <strong>${ex.passingMarks}</strong></div>
+          <div class="overflow-x-auto">
+            <table class="w-full text-xs sm:text-sm">
+              <thead class="bg-[var(--background)] border-b border-[var(--border)] text-xs uppercase text-[var(--muted-foreground)]"><tr><th class="text-left p-2.5">Student</th><th class="text-left p-2.5 w-28">Marks</th><th class="text-left p-2.5">Grade</th><th class="text-left p-2.5">Remark</th></tr></thead>
+              <tbody class="divide-y divide-[var(--border)]">
+                ${sts.map((s) => {
+                  const g = db.grades.find((x) => x.examId === examId && x.studentId === s.id);
+                  const gr = g ? computeGrade(g.marks, ex.maxMarks) : '—';
+                  return `<tr>
+                    <td class="p-2.5 font-semibold">${esc(s.fullName)}</td>
+                    <td class="p-2.5"><input type="number" step="0.5" min="0" max="${ex.maxMarks}" name="m_${s.id}" value="${g ? g.marks : ''}" oninput="document.getElementById('g_${s.id}').textContent=computeGrade(this.value,${ex.maxMarks})" class="w-24 px-2 py-1 rounded border border-[var(--border)] bg-[var(--background)] tabular"/></td>
+                    <td class="p-2.5"><span id="g_${s.id}" class="font-semibold text-xs">${gr}</span></td>
+                    <td class="p-2.5"><input name="r_${s.id}" value="${esc(g?.remarks || '')}" placeholder="Remark..." class="w-full px-2 py-1 rounded border border-[var(--border)] bg-[var(--background)] text-xs"/></td>
+                  </tr>`;
+                }).join('')}
+              </tbody>
+            </table>
+          </div>
+        </form>
+      `, `
+        <button onclick="closeModal()" class="px-3.5 py-2 rounded-lg border border-[var(--border)] text-xs font-semibold">Cancel</button>
+        <button type="submit" form="mk-form" class="px-4 py-2 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-semibold">Save Grades</button>
+      `, true);
+    }
+    function submitMarks(e, examId) {
+      e.preventDefault();
+      const ex = db.exams.find((x) => x.id === examId);
+      const f = new FormData(e.target);
+      db.students.filter((s) => s.tenantId === ex.tenantId && s.classId === ex.classId).forEach((s) => {
+        const mv = f.get('m_' + s.id);
+        if (mv === null || mv === '') return;
+        const marks = Math.min(Number(mv), ex.maxMarks);
+        const remarks = (f.get('r_' + s.id) || '').toString();
+        const existing = db.grades.find((g) => g.examId === examId && g.studentId === s.id);
+        if (existing) { existing.marks = marks; existing.remarks = remarks; }
+        else db.grades.push({ tenantId: ex.tenantId, examId, studentId: s.id, marks, remarks });
+      });
+      saveDB(); closeModal(); render(); toast('Grades saved!');
+    }
+
+    function openReportCard() {
+      const s = db.students.find((x) => x.id === state.reportStudentId);
+      if (!s) return;
+      const t = getTenant();
+      const grs = db.grades.filter((g) => g.studentId === s.id);
+      let tot = 0, maxT = 0;
+      const rows = grs.map((g) => {
+        const ex = db.exams.find((e) => e.id === g.examId);
+        tot += g.marks; maxT += ex.maxMarks;
+        return `<tr><td class="p-2.5"><div class="font-semibold">${esc(ex.subject)}</div><div class="text-xs text-[var(--muted-foreground)]">${esc(ex.name)}</div></td><td class="p-2.5 tabular">${g.marks} / ${ex.maxMarks}</td><td class="p-2.5 font-semibold">${computeGrade(g.marks, ex.maxMarks)}</td><td class="p-2.5 text-xs">${esc(g.remarks || '—')}</td></tr>`;
+      }).join('');
+      const pct = maxT > 0 ? ((tot / maxT) * 100).toFixed(1) : '0.0';
+      openModal('Student Report Card', `
+        <div class="border border-[var(--border)] rounded-xl p-6 bg-[var(--background)]">
+          <div class="flex justify-between items-start border-b-2 border-[var(--foreground)] pb-3 mb-4">
+            <div><div class="font-bold text-lg">${esc(t.name)}</div><div class="text-xs text-[var(--muted-foreground)]">${esc(t.board)} · ${esc(t.academicYear)} · ${esc(t.city)}</div></div>
+            <div class="text-right"><div class="text-xs font-bold text-[var(--primary)] tracking-wider">PROGRESS REPORT</div><div class="font-mono text-xs">${esc(s.admNo)}</div></div>
+          </div>
+          <div class="grid grid-cols-3 gap-3 text-xs sm:text-sm mb-4">
+            <div><div class="text-xs text-[var(--muted-foreground)]">Student</div><div class="font-bold">${esc(s.fullName)}</div></div>
+            <div><div class="text-xs text-[var(--muted-foreground)]">Class & Roll</div><div>${esc(className(s.classId))} · #${s.rollNo??'—'}</div></div>
+            <div><div class="text-xs text-[var(--muted-foreground)]">Guardian</div><div>${esc(s.guardianName)}</div></div>
+          </div>
+          <table class="w-full text-xs sm:text-sm border border-[var(--border)] mb-4">
+            <thead class="bg-[var(--card)] border-b border-[var(--border)] text-xs uppercase text-[var(--muted-foreground)]"><tr><th class="text-left p-2.5">Subject</th><th class="text-left p-2.5">Marks</th><th class="text-left p-2.5">Grade</th><th class="text-left p-2.5">Remark</th></tr></thead>
+            <tbody class="divide-y divide-[var(--border)]">${rows || '<tr><td colspan="4" class="p-6 text-center text-xs text-[var(--muted-foreground)]">No graded exams yet for this student.</td></tr>'}</tbody>
+          </table>
+          <div class="flex flex-wrap justify-between items-center gap-2 p-3 rounded-lg bg-[var(--card)] border border-[var(--border)] text-sm">
+            <span>Total: <strong class="tabular">${tot} / ${maxT}</strong></span>
+            <span>Percentage: <strong class="tabular">${pct}%</strong></span>
+            <span>Overall Grade: <strong class="text-[var(--success)]">${maxT > 0 ? computeGrade(tot, maxT) : '—'}</strong></span>
+          </div>
+        </div>
+      `, `
+        <button onclick="closeModal()" class="px-3.5 py-2 rounded-lg border border-[var(--border)] text-xs font-semibold">Close</button>
+        <button onclick="window.print()" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-semibold">${icon('print','w-4 h-4')} Print</button>
+      `, true);
+    }
+
+    // =========================================================================
+    // APP SHELL
+    // =========================================================================
+    function render() {
+      const root = document.getElementById('app');
+      const activeTenant = state.activeTenantId ? getTenant(state.activeTenantId) : null;
+      const accent = activeTenant?.accentColor || '#0F766E';
+      if (document.body && document.body.style) {
+        document.body.style.setProperty('--primary', accent);
+        document.body.style.setProperty('--accent', accent);
+      }
+      if (!state.user) { root.innerHTML = renderLogin(); return; }
+
+      const isSuper = state.user.role === 'super_admin';
+      const isImp = isSuper && Boolean(activeTenant);
+
+      const navItems = [
+        { id: 'dashboard', label: 'Dashboard', ic: 'grid' },
+        { id: 'students', label: 'Students', ic: 'cap' },
+        { id: 'teachers', label: 'Teachers & Classes', ic: 'users' },
+        { id: 'attendance', label: 'Attendance', ic: 'calendar' },
+        { id: 'fees', label: 'Fees & Receipts', ic: 'receipt' },
+        { id: 'exams', label: 'Exams & Grades', ic: 'clipboard' },
+      ];
+
+      let contentHtml = '';
+      if (state.view === 'super-admin' && isSuper) contentHtml = renderSuperAdmin();
+      else if (state.view === 'dashboard') contentHtml = renderDashboard();
+      else if (state.view === 'students') contentHtml = renderStudents();
+      else if (state.view === 'teachers') contentHtml = renderTeachers();
+      else if (state.view === 'attendance') contentHtml = renderAttendance();
+      else if (state.view === 'fees') contentHtml = renderFees();
+      else if (state.view === 'exams') contentHtml = renderExams();
+
+      const pageTitle = {
+        'super-admin': 'Super Admin Console', dashboard: 'School Dashboard', students: 'Students',
+        teachers: 'Teachers & Classes', attendance: 'Attendance', fees: 'Fees & Receipts', exams: 'Exams & Grades',
+      }[state.view] || 'CloudBase ERP';
+
+      root.innerHTML = `
+        <div class="min-h-screen flex bg-[#F4F6F8]">
+          ${state.mobileNavOpen ? `<div class="fixed inset-0 bg-black/45 z-30 lg:hidden" onclick="state.mobileNavOpen=false;render();"></div>` : ''}
+          <aside class="no-print fixed lg:static inset-y-0 left-0 z-40 w-64 shrink-0 erp-sidebar flex flex-col transition-transform ${state.mobileNavOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}">
+            <div class="p-4 border-b border-white/10 flex items-center justify-between">
+              <div class="flex items-center gap-2.5">
+                <div class="w-8 h-8 rounded-lg flex items-center justify-center text-white shadow-sm" style="background:${esc(accent)}">${icon('cap','w-4 h-4')}</div>
+                <span class="font-bold text-sm text-white">CloudBase ERP</span>
+              </div>
+              <button class="lg:hidden p-1 text-white/80 hover:text-white" onclick="state.mobileNavOpen=false;render();">${icon('x','w-4 h-4')}</button>
+            </div>
+
+            <div class="m-3 p-3 rounded-xl erp-sidebar-card">
+              <div class="text-xs uppercase tracking-wider text-[#94A3B8] font-semibold">${activeTenant ? 'Active School Tenant' : 'Platform Mode'}</div>
+              <div class="font-semibold text-sm text-white truncate mt-0.5">${esc(activeTenant ? activeTenant.name : 'All Schools (Global)')}</div>
+              <div class="text-xs text-[#94A3B8] mt-0.5">${esc(activeTenant ? `${activeTenant.code} · ${activeTenant.board} · ${activeTenant.plan}` : 'Super Admin Console')}</div>
+            </div>
+
+            <nav class="flex-1 px-2.5 py-1 space-y-1 overflow-y-auto">
+              ${isSuper ? `
+                <div class="px-2.5 pt-2 pb-1 text-xs font-semibold uppercase tracking-wider text-[#64748B]">Platform</div>
+                <button onclick="${isImp ? 'exitTenant()' : "navTo('super-admin')"}" class="erp-nav-item w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs sm:text-sm font-medium transition ${state.view==='super-admin'?'text-white font-semibold':'text-[#CBD5E1]'}" style="${state.view==='super-admin'?`background:${esc(accent)};`:''}">${icon('building','w-4 h-4')} Tenant Onboarding</button>
+              ` : ''}
+              ${activeTenant ? `
+                <div class="px-2.5 pt-3 pb-1 text-xs font-semibold uppercase tracking-wider text-[#64748B]">School Modules</div>
+                ${navItems.map((it) => `
+                  <button onclick="navTo('${it.id}')" class="erp-nav-item w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs sm:text-sm font-medium transition ${state.view===it.id?'text-white font-semibold':'text-[#CBD5E1]'}" style="${state.view===it.id?`background:${esc(accent)};`:''}">${icon(it.ic,'w-4 h-4')} ${esc(it.label)}</button>
+                `).join('')}
+              ` : ''}
+            </nav>
+
+            <div class="p-3 border-t border-white/10 space-y-2.5">
+              <div class="px-2">
+                <div class="text-xs font-semibold text-white truncate">${esc(state.user.fullName)}</div>
+                <div class="text-xs text-[#94A3B8] truncate">${esc(state.user.email)}</div>
+              </div>
+              <div class="flex gap-1.5">
+                <button onclick="logout()" class="flex-1 flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-white/15 text-xs font-semibold text-[#FCA5A5] hover:bg-white/10">${icon('logout','w-3.5 h-3.5')} Sign Out</button>
+                <button onclick="resetDemo()" title="Reset demo data" class="px-2.5 py-1.5 rounded-lg border border-white/15 text-xs text-[#CBD5E1] hover:bg-white/10">${icon('refresh','w-3.5 h-3.5')}</button>
+              </div>
+            </div>
+          </aside>
+
+          <div class="flex-1 min-w-0 flex flex-col">
+            ${isImp ? `
+              <div class="no-print px-4 py-2 bg-[#FEF3C7] text-[#78350F] border-b border-[#FDE68A] text-xs flex flex-wrap items-center justify-between gap-2">
+                <span><strong>Super Admin View:</strong> Inspecting <strong>${esc(activeTenant.name)}</strong> (<span class="font-mono">${esc(activeTenant.code)}</span>) under isolated tenant context.</span>
+                <button onclick="exitTenant()" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-white border border-[#FCD34D] text-[#78350F] font-semibold hover:bg-[#FFFBEB]">${icon('back','w-3.5 h-3.5')} Back to Super Admin</button>
+              </div>
+            ` : ''}
+
+            <header class="no-print h-14 px-4 sm:px-6 bg-white border-b border-[#E2E8F0] flex items-center justify-between gap-3 sticky top-0 z-20">
+              <div class="flex items-center gap-2.5 min-w-0">
+                <button class="lg:hidden p-1.5 rounded-md border border-[#E2E8F0] text-[#0F172A]" onclick="state.mobileNavOpen=true;render();">${icon('menu','w-4 h-4')}</button>
+                <h1 class="font-bold text-base sm:text-lg text-[#0F172A] truncate">${esc(pageTitle)}</h1>
+              </div>
+              <div class="flex items-center gap-2 shrink-0">
+                ${activeTenant ? `<button onclick="openRLSProof('${activeTenant.id}')" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#ECFDF5] text-[#065F46] border border-[#A7F3D0] text-xs font-semibold">${icon('shield','w-3.5 h-3.5')} <span class="hidden sm:inline">RLS Active ·</span> ${esc(activeTenant.code)}</button>` : ''}
+                <span class="hidden sm:inline-block px-2 py-0.5 rounded bg-[#F1F5F9] text-xs text-[#475569] font-medium">Interactive Preview</span>
+              </div>
+            </header>
+
+            <main class="p-4 sm:p-6 max-w-7xl w-full mx-auto flex-1">${contentHtml}</main>
+          </div>
+        </div>
+      `;
+    }
+
+    try {
+      render();
+    } catch (err) {
+      const root = document.getElementById('app');
+      if (root) {
+        root.innerHTML = `<div style="padding:24px;font-family:sans-serif;"><h2>Preview failed to render</h2><pre style="white-space:pre-wrap;color:#b91c1c;">${String(err && err.stack || err)}</pre></div>`;
+      }
+    }
+  </script>
+</body>
+</html>
